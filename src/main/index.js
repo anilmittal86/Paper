@@ -10,10 +10,10 @@ const {
   dialog,
   shell,
   protocol,
-  net,
+  screen,
 } = require('electron');
-const { pathToFileURL } = require('node:url');
 
+const { isSafeExternalUrl } = require('../shared/validation');
 const { StorageManager, readJsonSafe, writeJsonAtomic } = require('./storageManager');
 const { JournalDatabase } = require('./database');
 const { AttachmentService } = require('./attachmentService');
@@ -72,15 +72,29 @@ const MIME_MAP = {
   '.woff2': 'font/woff2',
 };
 
+function isPathInsideRoot(targetPath, rootDir) {
+  const resolvedTarget = path.resolve(targetPath);
+  const resolvedRoot = path.resolve(rootDir);
+  const rel = path.relative(
+    process.platform === 'win32' ? resolvedRoot.toLowerCase() : resolvedRoot,
+    process.platform === 'win32' ? resolvedTarget.toLowerCase() : resolvedTarget
+  );
+  return !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
 function registerProtocols() {
   protocol.handle('app', (request) => {
     const url = new URL(request.url);
-    let rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    let rel;
+    try {
+      rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    } catch {
+      return new Response('Bad Request', { status: 400 });
+    }
     if (!rel) rel = 'index.html';
 
     const target = path.resolve(RENDERER_ROOT, rel);
-    const rootWithSep = RENDERER_ROOT + path.sep;
-    if (!target.startsWith(rootWithSep) && target !== RENDERER_ROOT) {
+    if (!isPathInsideRoot(target, RENDERER_ROOT)) {
       return new Response('Forbidden', { status: 403 });
     }
     if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
@@ -106,12 +120,30 @@ function registerProtocols() {
     const url = new URL(request.url);
     const hostPart = url.host && url.host !== 'local' ? url.host : '';
     const pathPart = (url.pathname || '').replace(/^\/+|\/+$/g, '');
-    const rel = decodeURIComponent(hostPart && pathPart ? `${hostPart}/${pathPart}` : hostPart || pathPart);
+    let rel;
+    try {
+      rel = decodeURIComponent(hostPart && pathPart ? `${hostPart}/${pathPart}` : hostPart || pathPart);
+    } catch {
+      return new Response('Bad Request', { status: 400 });
+    }
     const fullPath = ctx.attachmentService.resolveAttachmentPath(rel);
-    if (!fullPath || !fs.existsSync(fullPath)) {
+    if (!fullPath || !fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
       return new Response('Not Found', { status: 404 });
     }
-    return net.fetch(pathToFileURL(fullPath).toString());
+    const data = fs.readFileSync(fullPath);
+    const mime = ctx.attachmentService.getMimeForFile(fullPath);
+    const headers = {
+      'Content-Type': mime,
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, max-age=31536000, immutable',
+    };
+    if (mime === 'image/svg+xml') {
+      headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
+    }
+    return new Response(data, {
+      status: 200,
+      headers,
+    });
   });
 }
 
@@ -127,13 +159,31 @@ function getIconPath() {
 function loadWindowBounds(userDataDir) {
   const boundsPath = path.join(userDataDir, 'window-state.json');
   const saved = readJsonSafe(boundsPath, null);
-  return {
-    width: Math.max(920, Number(saved?.width) || 1240),
-    height: Math.max(640, Number(saved?.height) || 800),
-    x: typeof saved?.x === 'number' ? saved.x : undefined,
-    y: typeof saved?.y === 'number' ? saved.y : undefined,
-    isMaximized: Boolean(saved?.isMaximized),
-  };
+  const width = Math.max(920, Number(saved?.width) || 1240);
+  const height = Math.max(640, Number(saved?.height) || 800);
+  const isMaximized = Boolean(saved?.isMaximized);
+
+  let x = typeof saved?.x === 'number' && Number.isFinite(saved.x) ? saved.x : undefined;
+  let y = typeof saved?.y === 'number' && Number.isFinite(saved.y) ? saved.y : undefined;
+
+  if (x !== undefined && y !== undefined) {
+    const displays = screen.getAllDisplays();
+    const visible = displays.some((d) => {
+      const wa = d.workArea;
+      return (
+        x + width > wa.x + 40 &&
+        x < wa.x + wa.width - 40 &&
+        y + height > wa.y + 40 &&
+        y < wa.y + wa.height - 40
+      );
+    });
+    if (!visible) {
+      x = undefined;
+      y = undefined;
+    }
+  }
+
+  return { width, height, x, y, isMaximized };
 }
 
 function saveWindowBounds(userDataDir, win) {
@@ -215,16 +265,19 @@ function initializeServices() {
   ctx.attachmentService = new AttachmentService(ctx.db, layout.attachmentsDir);
   ctx.exportService = new ExportService(ctx.db, layout.attachmentsDir);
 
-  // Defer automatic startup backup so window appears immediately
+  // Defer automatic startup backup and orphan GC so window appears immediately
   if (!IS_SMOKE_TEST) {
     startupBackupTimer = setTimeout(() => {
       try {
-        if (ctx.db && ctx.db.getCounts().total > 0) {
-          const existing = ctx.storageManager.listBackups(layout.backupsDir);
-          const latest = existing[0];
-          const sixHoursMs = 6 * 60 * 60 * 1000;
-          if (!latest || Date.now() - new Date(latest.createdAt).getTime() > sixHoursMs) {
-            ctx.storageManager.createRollingBackup(ctx.db, layout.backupsDir, 'startup');
+        if (ctx.db) {
+          ctx.db.pruneOrphanedAttachments(layout.attachmentsDir, { graceMs: 60 * 60 * 1000 });
+          if (ctx.db.getCounts().total > 0) {
+            const existing = ctx.storageManager.listBackups(layout.backupsDir);
+            const latest = existing[0];
+            const sixHoursMs = 6 * 60 * 60 * 1000;
+            if (!latest || Date.now() - new Date(latest.createdAt).getTime() > sixHoursMs) {
+              ctx.storageManager.createRollingBackup(ctx.db, layout.backupsDir, 'startup');
+            }
           }
         }
       } catch {
@@ -277,14 +330,48 @@ function createMainWindow() {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url) || /^mailto:/i.test(url)) {
-      shell.openExternal(url).catch(() => {});
+    if (isSafeExternalUrl(url)) {
+      shell.openExternal(new URL(url.trim()).toString()).catch(() => {});
     }
     return { action: 'deny' };
   });
 
-  mainWindow.on('close', () => {
+  let allowClose = false;
+  let flushInProgress = false;
+  mainWindow.on('close', (event) => {
     saveWindowBounds(userDataDir, mainWindow);
+    if (
+      allowClose ||
+      IS_SMOKE_TEST ||
+      !mainWindow ||
+      mainWindow.isDestroyed() ||
+      mainWindow.webContents.isLoading()
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    if (flushInProgress) return;
+    flushInProgress = true;
+
+    const finishClose = () => {
+      ipcMain.removeListener('app:flush-complete', onFlushComplete);
+      clearTimeout(timer);
+      allowClose = true;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.close();
+      }
+    };
+
+    const onFlushComplete = () => finishClose();
+    const timer = setTimeout(finishClose, 1500);
+    ipcMain.once('app:flush-complete', onFlushComplete);
+
+    try {
+      mainWindow.webContents.send('app:flush-before-close');
+    } catch {
+      finishClose();
+    }
   });
 
   mainWindow.on('closed', () => {
@@ -338,14 +425,47 @@ async function runRendererSmokeTest(win) {
 
     pmEl.focus();
     document.execCommand('insertText', false, '# Live Heading\\n\\nMinimalist writing test.');
-    await new Promise(r => setTimeout(r, 150));
+    // Wait for 900ms autosave + IPC completion
+    await new Promise(r => setTimeout(r, 1200));
 
+    // Ctrl+S / Save should record 1 snapshot revision and reveal History & Delete buttons
+    const editorBeforeToggle = document.querySelector('.tiptap-surface');
     document.getElementById('studioSaveBtn')?.click();
     await new Promise(r => setTimeout(r, 400));
 
     const saveText = document.getElementById('studioSaveIndicator')?.textContent || '';
-    if (saveText !== 'Saved') {
-      throw new Error('Entry did not save cleanly: ' + saveText);
+    const histBtn = document.getElementById('studioHistoryBtn');
+    const delBtn = document.getElementById('studioDeleteBtn');
+    const histCount = document.getElementById('studioHistoryCount')?.textContent || '';
+    if (saveText !== 'Saved' || !histBtn || histBtn.hidden || !delBtn || delBtn.hidden || histCount !== '1') {
+      throw new Error('Autosave + Ctrl+S snapshot state invalid: ' + JSON.stringify({ saveText, histHidden: histBtn?.hidden, delHidden: delBtn?.hidden, histCount }));
+    }
+
+    // Toggling sidebar & focus mode must preserve the TipTap editor instance
+    document.getElementById('toggleSidebarMiniBtn')?.click();
+    document.getElementById('studioFocusBtn')?.click();
+    await new Promise(r => setTimeout(r, 80));
+    document.getElementById('studioFocusBtn')?.click();
+    document.getElementById('toggleSidebarMiniBtn')?.click();
+    await new Promise(r => setTimeout(r, 80));
+    if (document.querySelector('.tiptap-surface') !== editorBeforeToggle) {
+      throw new Error('Sidebar or Focus toggle destroyed active TipTap editor instance');
+    }
+
+    // Non-matching search must show clear button and keep active note mounted & editable
+    const searchInput = document.getElementById('vaultSearchInput');
+    const clearSearchBtn = document.getElementById('clearSearchBtn');
+    if (!searchInput || !clearSearchBtn) throw new Error('Search controls missing');
+    searchInput.value = 'nonexistent-search-xyz';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 250));
+    if (clearSearchBtn.hidden || document.querySelector('.tiptap-surface') !== editorBeforeToggle) {
+      throw new Error('Live search broke clear button or unmounted active editor');
+    }
+    clearSearchBtn.click();
+    await new Promise(r => setTimeout(r, 250));
+    if (!clearSearchBtn.hidden || searchInput.value !== '') {
+      throw new Error('Clear search button failed to reset search input');
     }
 
     const listed = await window.paperAPI.listEntries({});
@@ -353,7 +473,7 @@ async function runRendererSmokeTest(win) {
       throw new Error('TipTap content did not persist to SQLite: ' + JSON.stringify(listed.entries[0]));
     }
 
-    return { ok: true, svgs, title: document.title, saveText, count: listed.entries.length };
+    return { ok: true, svgs, title: document.title, saveText, histCount, count: listed.entries.length };
   })()`);
 
   if (errors.length > 0) {
@@ -375,7 +495,16 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     registerProtocols();
-    initializeServices();
+    try {
+      initializeServices();
+    } catch (err) {
+      console.error('STARTUP_DB_ERROR:', err);
+      if (!IS_SMOKE_TEST) {
+        dialog.showErrorBox('Failed to start Paper', err?.message || 'Unexpected startup error.');
+      }
+      app.exit(1);
+      return;
+    }
 
     registerIpcHandlers({
       ipcMain,

@@ -86,61 +86,6 @@
   color: var(--accent);
 }
 
-/* Quick Capture Inline Box */
-.quick-capture {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
-  margin-bottom: 4px;
-  box-shadow: var(--shadow-xs);
-}
-
-.quick-capture-input {
-  width: 100%;
-  min-height: 54px;
-  max-height: 150px;
-  border: none;
-  background: transparent;
-  outline: none;
-  resize: vertical;
-  font-family: var(--font-serif);
-  font-size: 0.98rem;
-  line-height: 1.5;
-  user-select: text;
-}
-
-.quick-capture-input::placeholder {
-  color: var(--ink-muted);
-}
-
-.quick-capture-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
-.quick-capture-left {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.kind-select {
-  border: 1px solid var(--border);
-  background: var(--bg);
-  border-radius: 999px;
-  padding: 3px 8px;
-  font-size: 0.73rem;
-  font-weight: 500;
-  color: var(--ink-secondary);
-  outline: none;
-}
-
 /* Entry List Cards */
 .entry-card {
   width: 100%;
@@ -231,32 +176,6 @@
   background: var(--bg-subtle);
   padding: 1px 6px;
   border-radius: 999px;
-}
-
-/* Segmented Control */
-.segmented {
-  display: inline-flex;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 2px;
-  gap: 2px;
-}
-
-.segmented button {
-  background: none;
-  border: none;
-  border-radius: 4px;
-  padding: 4px 9px;
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: var(--ink-secondary);
-}
-
-.segmented button.is-active {
-  background: var(--bg-elevated);
-  color: var(--ink);
-  box-shadow: var(--shadow-xs);
 }
 
 /* Unified Minimalist Live Studio */
@@ -416,65 +335,6 @@ kbd {
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   color: var(--ink);
-}
-
-/* Lock Screen */
-.lock-screen {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  background: var(--bg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-
-.lock-card {
-  width: 100%;
-  max-width: 440px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 32px 30px;
-  box-shadow: var(--shadow-lg);
-}
-
-.lock-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 18px;
-}
-
-.lock-brand img {
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
-}
-
-.lock-title {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: 1.55rem;
-  font-weight: 500;
-}
-
-.lock-subtitle {
-  margin: 2px 0 0;
-  font-family: var(--font-mono);
-  font-size: 0.73rem;
-  color: var(--ink-muted);
-}
-
-.notice-banner {
-  background: var(--notice-bg);
-  color: var(--notice-ink);
-  border: 1px solid var(--notice-border);
-  border-radius: var(--radius-sm);
-  padding: 9px 12px;
-  font-size: 0.82rem;
-  margin-bottom: 16px;
 }
 
 /* Modals & Command Palette */

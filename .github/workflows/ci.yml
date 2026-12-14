@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-windows:
+    name: Test & Smoke Test (Windows x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Run Electron smoke test
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP ("paper-smoke-" + [guid]::NewGuid().ToString("N"))
+          $env:PAPER_USER_DATA_DIR = $tmp
+          $env:PAPER_DATA_DIR = $tmp
+          try {
+            npm run smoke-test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item Env:PAPER_USER_DATA_DIR -ErrorAction SilentlyContinue
+            Remove-Item Env:PAPER_DATA_DIR -ErrorAction SilentlyContinue
+            if (Test-Path $tmp) {
+              Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }

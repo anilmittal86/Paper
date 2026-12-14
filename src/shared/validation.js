@@ -4,6 +4,48 @@ const crypto = require('node:crypto');
 
 const ENTRY_TYPES = new Set(['blog', 'note']);
 const STATUSES = new Set(['active', 'archived', 'trashed']);
+const WINDOWS_RESERVED_NAMES = new Set([
+  'con',
+  'prn',
+  'aux',
+  'nul',
+  'com1',
+  'com2',
+  'com3',
+  'com4',
+  'com5',
+  'com6',
+  'com7',
+  'com8',
+  'com9',
+  'lpt1',
+  'lpt2',
+  'lpt3',
+  'lpt4',
+  'lpt5',
+  'lpt6',
+  'lpt7',
+  'lpt8',
+  'lpt9',
+]);
+
+function isWindowsReservedName(name) {
+  const stem = String(name || '').trim().split('.')[0].toLowerCase();
+  return WINDOWS_RESERVED_NAMES.has(stem);
+}
+
+function isValidEntryId(id) {
+  return typeof id === 'string' && id.length >= 1 && id.length <= 128 && /^[A-Za-z0-9_-]+$/.test(id);
+}
+
+function isSafeExternalUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:';
+  } catch {
+    return false;
+  }
+}
 
 function slugify(text, fallbackPrefix = 'entry') {
   const base = String(text || '')
@@ -14,7 +56,9 @@ function slugify(text, fallbackPrefix = 'entry') {
     .replace(/^-+|-+$/g, '')
     .slice(0, 64);
 
-  if (base) return base;
+  if (base) {
+    return isWindowsReservedName(base) ? `${base}-note` : base;
+  }
   return `${fallbackPrefix}-${crypto.randomBytes(3).toString('hex')}`;
 }
 
@@ -124,6 +168,10 @@ function normalizeSiteProfile(input, current = {}) {
 module.exports = {
   ENTRY_TYPES,
   STATUSES,
+  WINDOWS_RESERVED_NAMES,
+  isWindowsReservedName,
+  isValidEntryId,
+  isSafeExternalUrl,
   slugify,
   makeUniqueSlug,
   sanitizeTags,

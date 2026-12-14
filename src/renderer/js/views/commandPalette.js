@@ -89,12 +89,14 @@ export function openCommandPalette(backdrop, state, handlers) {
       if (items.length) {
         activeIndex = (activeIndex + 1) % items.length;
         renderResults();
+        resultsEl.querySelector('.palette-item.is-active')?.scrollIntoView({ block: 'nearest' });
       }
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (items.length) {
         activeIndex = (activeIndex - 1 + items.length) % items.length;
         renderResults();
+        resultsEl.querySelector('.palette-item.is-active')?.scrollIntoView({ block: 'nearest' });
       }
     } else if (e.key === 'Enter') {
       e.preventDefault();

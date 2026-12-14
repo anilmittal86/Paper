@@ -77,6 +77,10 @@ export function updateEntryListCards(container, state, handlers) {
   if (countEl) {
     countEl.textContent = `${entries.length}`;
   }
+  const clearBtn = container.querySelector('#clearSearchBtn');
+  if (clearBtn) {
+    clearBtn.hidden = !filter.search;
+  }
 
   scrollEl.innerHTML = buildCardsMarkup(entries, selectedEntryId, filter);
   hydrateIcons(scrollEl);
@@ -114,13 +118,11 @@ export function renderEntryList(container, state, handlers) {
           placeholder="Search notes (Ctrl+F)..."
           value="${escapeHtml(filter.search || '')}"
         />
-        ${
-          filter.search
-            ? `<button id="clearSearchBtn" class="search-clear-btn" type="button" title="Clear search">
-                 <i data-lucide="x" style="width:13px;height:13px"></i>
-               </button>`
-            : ''
-        }
+        <button id="clearSearchBtn" class="search-clear-btn" type="button" title="Clear search" ${
+          filter.search ? '' : 'hidden'
+        }>
+          <i data-lucide="x" style="width:13px;height:13px"></i>
+        </button>
       </div>
     </div>
 
@@ -134,14 +136,21 @@ export function renderEntryList(container, state, handlers) {
   container.querySelector('#toggleSidebarMiniBtn').addEventListener('click', handlers.onToggleSidebar);
 
   const searchInput = container.querySelector('#vaultSearchInput');
+  const clearBtn = container.querySelector('#clearSearchBtn');
   let searchTimer = null;
+
   searchInput.addEventListener('input', () => {
     clearTimeout(searchTimer);
     const val = searchInput.value;
+    if (clearBtn) clearBtn.hidden = !val;
     searchTimer = setTimeout(() => handlers.onSearchChange(val), 140);
   });
 
-  container.querySelector('#clearSearchBtn')?.addEventListener('click', () => {
+  clearBtn?.addEventListener('click', () => {
+    clearTimeout(searchTimer);
+    searchInput.value = '';
+    clearBtn.hidden = true;
+    searchInput.focus();
     handlers.onSearchChange('');
   });
 

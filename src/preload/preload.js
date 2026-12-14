@@ -18,8 +18,8 @@ contextBridge.exposeInMainWorld('paperAPI', {
   listEntries: (filter) => invoke('entries:list', filter),
   getEntry: (idOrSlug) => invoke('entries:get', idOrSlug),
   createEntry: (payload) => invoke('entries:create', payload),
-  updateEntry: (id, patch, saveRevision = true) =>
-    invoke('entries:update', { id, patch, saveRevision }),
+  updateEntry: (id, patch, saveRevision = true, forceSnapshot = false) =>
+    invoke('entries:update', { id, patch, saveRevision, forceSnapshot }),
   deleteEntryPermanent: (id) => invoke('entries:deletePermanent', id),
   listRevisions: (entryId) => invoke('entries:revisions', entryId),
   restoreRevision: (entryId, revisionId) =>
@@ -37,6 +37,13 @@ contextBridge.exposeInMainWorld('paperAPI', {
   importJsonBackup: () => invoke('import:json'),
 
   openExternal: (url) => invoke('system:openExternal', url),
+
+  onFlushBeforeClose: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('app:flush-before-close', listener);
+    return () => ipcRenderer.removeListener('app:flush-before-close', listener);
+  },
+  notifyFlushComplete: () => ipcRenderer.send('app:flush-complete'),
 
   onMenuCommand: (callback) => {
     const listener = (_event, command) => callback(command);

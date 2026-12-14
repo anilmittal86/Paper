@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const MAX_BACKUPS = 10;
 
@@ -20,11 +21,24 @@ function readJsonSafe(filePath, fallback = null) {
   }
 }
 
-function writeJsonAtomic(filePath, data) {
+function writeFileAtomic(filePath, content, encoding = 'utf8') {
   ensureDir(path.dirname(filePath));
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmpPath, filePath);
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, content, encoding);
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore temp cleanup failure
+    }
+    throw err;
+  }
+}
+
+function writeJsonAtomic(filePath, data) {
+  writeFileAtomic(filePath, JSON.stringify(data, null, 2), 'utf8');
 }
 
 /**
@@ -113,5 +127,6 @@ module.exports = {
   StorageManager,
   ensureDir,
   readJsonSafe,
+  writeFileAtomic,
   writeJsonAtomic,
 };

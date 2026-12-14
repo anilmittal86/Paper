@@ -3,8 +3,12 @@ import { renderEntryList, updateEntryListCards } from './views/entryList.js';
 import {
   renderWelcomePane,
   renderStudioPane,
+  syncStudioFocusButton,
+  syncStudioHeader,
+  syncStudioRevisionsDrawer,
   destroyStudioEditor,
 } from './views/studio.js';
+import { markDocDirty, createSaveCoordinator } from './docState.mjs';
 import { openCommandPalette } from './views/commandPalette.js';
 import { openSettingsModal, showConfirmDialog, showPromptDialog } from './views/modals.js';
 
@@ -19,8 +23,6 @@ const els = {
   modalBackdrop: document.getElementById('modalBackdrop'),
   dialogBackdrop: document.getElementById('dialogBackdrop'),
   toast: document.getElementById('toast'),
-  hljsLightCss: document.getElementById('hljsLightCss'),
-  hljsDarkCss: document.getElementById('hljsDarkCss'),
 };
 
 const state = {
@@ -34,7 +36,6 @@ const state = {
   currentDoc: null,
   revisionsOpen: false,
   revisions: [],
-  saving: false,
   filter: {
     navKey: 'all',
     tag: null,
@@ -44,6 +45,9 @@ const state = {
 
 let toastTimer = null;
 let autosaveTimer = null;
+let listRequestSeq = 0;
+let selectRequestSeq = 0;
+let mountedDetailDoc = undefined;
 
 function showToast(msg) {
   clearTimeout(toastTimer);
@@ -58,12 +62,8 @@ function applyTheme(theme) {
   state.theme = theme === 'dark' ? 'dark' : 'light';
   if (state.theme === 'dark') {
     document.documentElement.setAttribute('data-theme', 'dark');
-    els.hljsLightCss.disabled = true;
-    els.hljsDarkCss.disabled = false;
   } else {
     document.documentElement.removeAttribute('data-theme');
-    els.hljsLightCss.disabled = false;
-    els.hljsDarkCss.disabled = true;
   }
   localStorage.setItem('paper_theme', state.theme);
 }
@@ -85,6 +85,7 @@ function docFromEntry(entry) {
     pinned: Boolean(entry.pinned),
     revisionCount: entry.revisionCount || 0,
     updatedAt: entry.updatedAt || null,
+    editVersion: 0,
     dirty: false,
   };
 }
@@ -96,6 +97,7 @@ function buildQueryFromFilter() {
     sort: 'updated',
     tag: f.tag,
     status: 'active',
+    limit: 5000,
   };
 
   if (f.tag) return query;
@@ -103,8 +105,21 @@ function buildQueryFromFilter() {
   return query;
 }
 
-async function fetchEntries({ preserveSearchFocus = false } = {}) {
+function upsertCachedEntry(entry) {
+  if (!entry || entry.status !== 'active') return;
+  const idx = state.allCachedEntries.findIndex((e) => e.id === entry.id);
+  if (idx >= 0) {
+    state.allCachedEntries[idx] = { ...state.allCachedEntries[idx], ...entry };
+  } else {
+    state.allCachedEntries.unshift(entry);
+  }
+}
+
+async function fetchEntries({ preserveSearchFocus = false, forceDetail = false } = {}) {
+  const reqSeq = ++listRequestSeq;
   const res = await api.listEntries(buildQueryFromFilter());
+  if (reqSeq !== listRequestSeq) return;
+
   state.entries = res.entries;
   state.bootstrap.counts = res.counts;
   state.bootstrap.tags = res.tags;
@@ -118,12 +133,14 @@ async function fetchEntries({ preserveSearchFocus = false } = {}) {
     if (match) {
       if (!state.currentDoc || state.currentDoc.id !== match.id) {
         const full = await api.getEntry(match.id).catch(() => match);
+        if (reqSeq !== listRequestSeq) return;
         state.currentDoc = docFromEntry(full);
       }
-    } else if (!state.currentDoc?.dirty) {
-      if (state.entries.length > 0 && !preserveSearchFocus) {
+    } else if (!preserveSearchFocus && !state.currentDoc?.dirty) {
+      if (state.entries.length > 0) {
         state.selectedEntryId = state.entries[0].id;
         const full = await api.getEntry(state.selectedEntryId).catch(() => state.entries[0]);
+        if (reqSeq !== listRequestSeq) return;
         state.currentDoc = docFromEntry(full);
       } else {
         state.selectedEntryId = null;
@@ -133,6 +150,7 @@ async function fetchEntries({ preserveSearchFocus = false } = {}) {
   } else if (!state.currentDoc && state.entries.length > 0 && !preserveSearchFocus) {
     state.selectedEntryId = state.entries[0].id;
     const full = await api.getEntry(state.selectedEntryId).catch(() => state.entries[0]);
+    if (reqSeq !== listRequestSeq) return;
     state.currentDoc = docFromEntry(full);
   }
 
@@ -140,11 +158,19 @@ async function fetchEntries({ preserveSearchFocus = false } = {}) {
     renderSidebar(els.sidebarPane, state, sidebarHandlers);
     updateEntryListCards(els.listPane, state, listHandlers);
   } else {
-    renderWorkspace();
+    renderWorkspace({ forceDetail });
   }
 }
 
-function renderDetail() {
+function renderDetail({ force = false } = {}) {
+  if (!force && mountedDetailDoc === state.currentDoc) {
+    if (state.currentDoc) {
+      syncStudioFocusButton(els.detailPane, state.focusMode);
+      syncStudioHeader(els.detailPane, state, state.currentDoc);
+      return;
+    }
+  }
+  mountedDetailDoc = state.currentDoc;
   if (state.currentDoc) {
     renderStudioPane(els.detailPane, state, state.currentDoc, studioHandlers);
     return;
@@ -156,13 +182,16 @@ function renderDetail() {
   });
 }
 
-function renderWorkspace() {
+function applyShellLayoutClasses() {
   els.workspaceShell.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
   els.workspaceShell.classList.toggle('focus-mode', state.focusMode);
+}
 
+function renderWorkspace({ forceDetail = false } = {}) {
+  applyShellLayoutClasses();
   renderSidebar(els.sidebarPane, state, sidebarHandlers);
   renderEntryList(els.listPane, state, listHandlers);
-  renderDetail();
+  renderDetail({ force: forceDetail });
 }
 
 function toggleSidebar() {
@@ -172,128 +201,153 @@ function toggleSidebar() {
   } else {
     state.sidebarCollapsed = !state.sidebarCollapsed;
   }
-  renderWorkspace();
+  applyShellLayoutClasses();
+  if (state.currentDoc) {
+    syncStudioFocusButton(els.detailPane, state.focusMode);
+  } else {
+    renderDetail({ force: true });
+  }
 }
 
 function toggleFocusMode() {
   state.focusMode = !state.focusMode;
-  renderWorkspace();
+  applyShellLayoutClasses();
+  if (state.currentDoc) {
+    syncStudioFocusButton(els.detailPane, state.focusMode);
+  } else {
+    renderDetail({ force: true });
+  }
 }
 
-async function flushCurrentDocIfDirty({ commitRevision = false } = {}) {
+async function flushCurrentDocIfDirty({ commitRevision = true } = {}) {
   clearTimeout(autosaveTimer);
-  if (state.currentDoc && state.currentDoc.dirty) {
-    await saveCurrentDoc({ commitRevision, silent: true });
-  }
+  await saveCoordinator.flush(() => state.currentDoc, { commitRevision });
 }
 
 async function selectEntry(id) {
   if (state.selectedEntryId === id && state.currentDoc?.id === id) return;
-  await flushCurrentDocIfDirty({ commitRevision: true });
+  const reqSeq = ++selectRequestSeq;
+  try {
+    await flushCurrentDocIfDirty({ commitRevision: true });
+    if (reqSeq !== selectRequestSeq) return;
 
-  state.revisionsOpen = false;
-  state.revisions = [];
-  state.selectedEntryId = id;
-  const full = await api.getEntry(id);
-  state.currentDoc = docFromEntry(full);
-  renderWorkspace();
+    state.revisionsOpen = false;
+    state.revisions = [];
+    state.selectedEntryId = id;
+    const full = await api.getEntry(id);
+    if (reqSeq !== selectRequestSeq) return;
+    state.currentDoc = docFromEntry(full);
+    renderWorkspace({ forceDetail: true });
+  } catch (err) {
+    if (reqSeq === selectRequestSeq) {
+      showToast(err?.message || 'Failed to open note.');
+    }
+  }
 }
 
 async function startNewEntry() {
-  await flushCurrentDocIfDirty({ commitRevision: true });
-  state.revisionsOpen = false;
-  state.revisions = [];
-  state.selectedEntryId = null;
-  state.currentDoc = {
-    id: null,
-    title: '',
-    tagsText: state.filter.tag || '',
-    content: '',
-    pinned: false,
-    revisionCount: 0,
-    updatedAt: null,
-    dirty: false,
-  };
-  renderWorkspace();
+  const reqSeq = ++selectRequestSeq;
+  try {
+    await flushCurrentDocIfDirty({ commitRevision: true });
+    if (reqSeq !== selectRequestSeq) return;
+    state.revisionsOpen = false;
+    state.revisions = [];
+    state.selectedEntryId = null;
+    state.currentDoc = {
+      id: null,
+      title: '',
+      tagsText: state.filter.tag || '',
+      content: '',
+      pinned: false,
+      revisionCount: 0,
+      updatedAt: null,
+      editVersion: 0,
+      dirty: false,
+    };
+    renderWorkspace({ forceDetail: true });
+  } catch (err) {
+    showToast(err?.message || 'Failed to create draft.');
+  }
 }
 
 function scheduleAutosave() {
   clearTimeout(autosaveTimer);
-  if (!state.currentDoc) return;
+  const doc = state.currentDoc;
+  if (!doc) return;
   autosaveTimer = setTimeout(() => {
-    if (state.currentDoc && state.currentDoc.dirty && !state.saving) {
-      saveCurrentDoc({ commitRevision: false, silent: true }).catch(() => {});
+    if (state.currentDoc === doc && doc.dirty) {
+      saveCoordinator
+        .save(doc, { commitRevision: false, forceSnapshot: false, silent: true, waitIfBusy: true })
+        .catch(() => {});
     }
   }, 900);
 }
 
-async function saveCurrentDoc({ commitRevision = true, silent = false } = {}) {
-  const doc = state.currentDoc;
-  if (!doc || state.saving) return false;
+const saveCoordinator = createSaveCoordinator({
+  isActiveDoc: (doc) => state.currentDoc === doc,
+  performSave: async (doc, { commitRevision, forceSnapshot }) => {
+    const payload = {
+      type: 'note',
+      pinned: doc.pinned,
+      title: String(doc.title || '').trim(),
+      content: String(doc.content || ''),
+      tags: doc.tagsText,
+    };
 
-  if (!doc.title.trim() && !doc.content.trim()) {
-    if (!silent) showToast('Write something before saving.');
-    return false;
-  }
-
-  state.saving = true;
-  const payload = {
-    type: 'note',
-    pinned: doc.pinned,
-    title: doc.title.trim(),
-    content: doc.content,
-    tags: doc.tagsText,
-  };
-
-  try {
-    let savedEntry;
-    const wasNew = !doc.id;
     if (doc.id) {
-      const res = await api.updateEntry(doc.id, payload, commitRevision);
-      savedEntry = res.entry;
+      const res = await api.updateEntry(doc.id, payload, commitRevision, forceSnapshot);
       state.bootstrap.counts = res.counts;
       state.bootstrap.tags = res.tags;
-    } else {
-      const res = await api.createEntry(payload);
-      savedEntry = res.entry;
-      doc.id = savedEntry.id;
-      state.selectedEntryId = savedEntry.id;
-      state.bootstrap.counts = res.counts;
-      state.bootstrap.tags = res.tags;
+      return { entry: res.entry, snapshotCreated: Boolean(res.snapshotCreated) };
     }
 
-    doc.dirty = false;
-    doc.updatedAt = savedEntry.updatedAt;
-    doc.revisionCount = savedEntry.revisionCount || 0;
-    state.saving = false;
-
+    const res = await api.createEntry(payload);
+    if (state.currentDoc === doc) {
+      state.selectedEntryId = res.entry.id;
+    }
+    state.bootstrap.counts = res.counts;
+    state.bootstrap.tags = res.tags;
+    return { entry: res.entry, snapshotCreated: false };
+  },
+  onAfterSave: async (doc, { savedEntry }) => {
+    upsertCachedEntry(savedEntry);
+    const reqSeq = ++listRequestSeq;
     const listRes = await api.listEntries(buildQueryFromFilter());
+    if (reqSeq !== listRequestSeq) return;
     state.entries = listRes.entries;
     if (!state.filter.search && !state.filter.tag && state.filter.navKey === 'all') {
       state.allCachedEntries = listRes.entries;
     }
-
     renderSidebar(els.sidebarPane, state, sidebarHandlers);
     updateEntryListCards(els.listPane, state, listHandlers);
-
-    const saveInd = els.detailPane.querySelector('#studioSaveIndicator');
-    if (saveInd) saveInd.textContent = 'Saved';
-    const histBtn = els.detailPane.querySelector('#studioHistoryBtn');
-    if (histBtn) histBtn.lastChild.textContent = ` ${doc.revisionCount}`;
-
-    if (wasNew && !silent) {
-      renderDetail();
-    }
-
+  },
+  onUiUpdate: (doc, { wasNew, forceSnapshot, snapshotCreated, commitRevision, silent }) => {
+    syncStudioHeader(els.detailPane, state, doc);
     if (!silent) {
-      showToast(commitRevision ? 'Saved snapshot' : 'Saved');
+      if (wasNew) {
+        showToast('Saved');
+      } else if (forceSnapshot) {
+        showToast(snapshotCreated ? 'Saved snapshot' : 'Already up to date');
+      } else {
+        showToast(commitRevision ? 'Saved snapshot' : 'Saved');
+      }
     }
-    return true;
-  } catch (err) {
-    state.saving = false;
-    if (!silent) showToast(err.message);
-    return false;
-  }
+  },
+  onRescheduleSave: () => {
+    scheduleAutosave();
+  },
+  onError: (err, silent) => {
+    if (!silent) showToast(err?.message || 'Save failed.');
+  },
+});
+
+async function saveCurrentDoc({ commitRevision = true, forceSnapshot = false, silent = false } = {}) {
+  return saveCoordinator.save(state.currentDoc, {
+    commitRevision,
+    forceSnapshot,
+    silent,
+    waitIfBusy: true,
+  });
 }
 
 function openSettings(tab = 'general') {
@@ -304,29 +358,51 @@ function openSettings(tab = 'general') {
       showToast('Settings saved');
     },
     onCreateBackup: async () => {
-      const res = await api.createBackup();
-      state.bootstrap.backups = res.backups;
-      showToast('Local snapshot created');
+      try {
+        const res = await api.createBackup();
+        state.bootstrap.backups = res.backups;
+        showToast('Local snapshot created');
+      } catch (err) {
+        showToast(err?.message || 'Backup failed.');
+      }
     },
     onExportJson: async () => {
-      const res = await api.exportJson();
-      if (!res.canceled) showToast(`Exported ${res.count} notes to JSON`);
+      try {
+        const res = await api.exportJson();
+        if (!res.canceled) showToast(`Exported ${res.count} notes to JSON`);
+      } catch (err) {
+        showToast(err?.message || 'JSON export failed.');
+      }
     },
     onExportMarkdown: async () => {
-      const res = await api.exportMarkdown();
-      if (!res.canceled) showToast(`Exported ${res.count} Markdown files`);
+      try {
+        const res = await api.exportMarkdown();
+        if (!res.canceled) showToast(`Exported ${res.count} Markdown files`);
+      } catch (err) {
+        showToast(err?.message || 'Markdown export failed.');
+      }
     },
     onImportJson: async () => {
-      const res = await api.importJsonBackup();
-      if (!res.canceled) {
-        await fetchEntries();
-        showToast(`Imported ${res.added} notes (${res.skipped} skipped)`);
+      try {
+        const res = await api.importJsonBackup();
+        if (!res.canceled) {
+          await fetchEntries({ forceDetail: true });
+          showToast(`Imported ${res.added} notes (${res.skipped} skipped)`);
+        }
+      } catch (err) {
+        showToast(err?.message || 'Import failed.');
       }
     },
   });
 }
 
-function handleOpenPalette() {
+async function handleOpenPalette() {
+  try {
+    const res = await api.listEntries({ status: 'active', limit: 5000 });
+    state.allCachedEntries = res.entries;
+  } catch {
+    // Keep existing cache if refresh fails
+  }
   openCommandPalette(els.paletteBackdrop, state, {
     onNewEntry: startNewEntry,
     onToggleTheme: () => {
@@ -335,9 +411,13 @@ function handleOpenPalette() {
     },
     onToggleSidebar: toggleSidebar,
     onCreateBackup: async () => {
-      const res = await api.createBackup();
-      state.bootstrap.backups = res.backups;
-      showToast('Local snapshot created');
+      try {
+        const res = await api.createBackup();
+        state.bootstrap.backups = res.backups;
+        showToast('Local snapshot created');
+      } catch (err) {
+        showToast(err?.message || 'Backup failed.');
+      }
     },
     onOpenSettings: openSettings,
     onSelectEntry: selectEntry,
@@ -347,13 +427,13 @@ function handleOpenPalette() {
 const sidebarHandlers = {
   onNewEntry: startNewEntry,
   onSelectNav: async (navKey) => {
-    await flushCurrentDocIfDirty({ commitRevision: false });
+    await flushCurrentDocIfDirty({ commitRevision: true });
     state.filter.navKey = navKey;
     state.filter.tag = null;
     await fetchEntries();
   },
   onSelectTag: async (tag) => {
-    await flushCurrentDocIfDirty({ commitRevision: false });
+    await flushCurrentDocIfDirty({ commitRevision: true });
     state.filter.tag = state.filter.tag === tag ? null : tag;
     await fetchEntries();
   },
@@ -386,40 +466,47 @@ const studioHandlers = {
   onTitleChange: (val) => {
     if (!state.currentDoc) return;
     state.currentDoc.title = val;
-    state.currentDoc.dirty = true;
+    markDocDirty(state.currentDoc);
     scheduleAutosave();
   },
   onTagsChange: (val) => {
     if (!state.currentDoc) return;
     state.currentDoc.tagsText = val;
-    state.currentDoc.dirty = true;
+    markDocDirty(state.currentDoc);
     scheduleAutosave();
   },
   onContentChange: (md) => {
     if (!state.currentDoc) return;
     state.currentDoc.content = md;
-    state.currentDoc.dirty = true;
+    markDocDirty(state.currentDoc);
     scheduleAutosave();
   },
-  onSaveNow: () => saveCurrentDoc({ commitRevision: true, silent: false }),
+  onSaveNow: () => saveCurrentDoc({ commitRevision: true, forceSnapshot: true, silent: false }),
   onTogglePin: async () => {
     if (!state.currentDoc) return;
     state.currentDoc.pinned = !state.currentDoc.pinned;
-    state.currentDoc.dirty = true;
-    await saveCurrentDoc({ commitRevision: false, silent: true });
-    renderDetail();
+    markDocDirty(state.currentDoc);
+    syncStudioHeader(els.detailPane, state, state.currentDoc);
+    await saveCurrentDoc({ commitRevision: false, forceSnapshot: false, silent: true });
+    syncStudioHeader(els.detailPane, state, state.currentDoc);
   },
   onToggleRevisions: async () => {
     if (!state.currentDoc?.id) return;
-    state.revisionsOpen = !state.revisionsOpen;
-    if (state.revisionsOpen) {
-      state.revisions = await api.listRevisions(state.currentDoc.id);
+    const nextOpen = !state.revisionsOpen;
+    if (nextOpen) {
+      try {
+        state.revisions = await api.listRevisions(state.currentDoc.id);
+      } catch (err) {
+        showToast(err?.message || 'Failed to load revisions.');
+        return;
+      }
     }
-    renderDetail();
+    state.revisionsOpen = nextOpen;
+    syncStudioRevisionsDrawer(els.detailPane, state, studioHandlers);
   },
   onCloseRevisions: () => {
     state.revisionsOpen = false;
-    renderDetail();
+    syncStudioRevisionsDrawer(els.detailPane, state, studioHandlers);
   },
   onRestoreRevision: async (revisionId) => {
     if (!state.currentDoc?.id) return;
@@ -429,14 +516,20 @@ const studioHandlers = {
       confirmLabel: 'Restore',
     });
     if (!ok) return;
-    const res = await api.restoreRevision(state.currentDoc.id, revisionId);
-    state.currentDoc = docFromEntry(res.entry);
-    state.revisions = await api.listRevisions(res.entry.id);
-    await fetchEntries();
-    showToast('Revision restored');
+    try {
+      const res = await api.restoreRevision(state.currentDoc.id, revisionId);
+      state.currentDoc = docFromEntry(res.entry);
+      state.revisions = await api.listRevisions(res.entry.id);
+      upsertCachedEntry(res.entry);
+      await fetchEntries({ forceDetail: true });
+      showToast('Revision restored');
+    } catch (err) {
+      showToast(err?.message || 'Failed to restore revision.');
+    }
   },
   onDelete: async () => {
     if (!state.currentDoc?.id) return;
+    const deletedId = state.currentDoc.id;
     const label = state.currentDoc.title ? `"${state.currentDoc.title}"` : 'this note';
     const ok = await showConfirmDialog(els.dialogBackdrop, {
       title: 'Delete Note?',
@@ -445,13 +538,20 @@ const studioHandlers = {
       danger: true,
     });
     if (!ok) return;
-    await api.deleteEntryPermanent(state.currentDoc.id);
-    destroyStudioEditor();
-    state.selectedEntryId = null;
-    state.currentDoc = null;
-    state.revisionsOpen = false;
-    await fetchEntries();
-    showToast('Note deleted');
+    try {
+      clearTimeout(autosaveTimer);
+      await api.deleteEntryPermanent(deletedId);
+      destroyStudioEditor();
+      mountedDetailDoc = undefined;
+      state.allCachedEntries = state.allCachedEntries.filter((e) => e.id !== deletedId);
+      state.selectedEntryId = null;
+      state.currentDoc = null;
+      state.revisionsOpen = false;
+      await fetchEntries({ forceDetail: true });
+      showToast('Note deleted');
+    } catch (err) {
+      showToast(err?.message || 'Failed to delete note.');
+    }
   },
   onPromptLink: (initialValue = '') =>
     showPromptDialog(els.dialogBackdrop, {
@@ -461,6 +561,7 @@ const studioHandlers = {
       initialValue,
       allowEmpty: true,
     }),
+  onInvalidLink: (message) => showToast(message),
   onPickImage: async () => {
     try {
       const res = await api.pickAndSaveAttachment();
@@ -482,7 +583,13 @@ const studioHandlers = {
       return null;
     }
   },
-  onOpenExternal: (url) => api.openExternal(url),
+  onOpenExternal: async (url) => {
+    try {
+      await api.openExternal(url);
+    } catch (err) {
+      showToast(err?.message || 'Unable to open link.');
+    }
+  },
 };
 
 window.addEventListener('keydown', (e) => {
@@ -497,12 +604,13 @@ window.addEventListener('keydown', (e) => {
     startNewEntry();
   } else if (mod && key === 's' && state.currentDoc) {
     e.preventDefault();
-    saveCurrentDoc({ commitRevision: true, silent: false });
+    saveCurrentDoc({ commitRevision: true, forceSnapshot: true, silent: false });
   } else if (mod && key === 'f') {
     e.preventDefault();
     if (state.focusMode) {
       state.focusMode = false;
-      renderWorkspace();
+      applyShellLayoutClasses();
+      syncStudioFocusButton(els.detailPane, state.focusMode);
     }
     els.listPane.querySelector('#vaultSearchInput')?.focus();
   } else if (mod && key === '\\') {
@@ -525,7 +633,8 @@ window.addEventListener('keydown', (e) => {
       els.modalBackdrop.innerHTML = '';
     } else if (state.focusMode) {
       state.focusMode = false;
-      renderWorkspace();
+      applyShellLayoutClasses();
+      syncStudioFocusButton(els.detailPane, state.focusMode);
     }
   }
 });
@@ -540,12 +649,23 @@ api.onMenuCommand((cmd) => {
   } else if (cmd === 'open-settings') openSettings('general');
 });
 
+api.onFlushBeforeClose(async () => {
+  try {
+    await flushCurrentDocIfDirty({ commitRevision: true });
+  } finally {
+    api.notifyFlushComplete();
+  }
+});
+
 async function boot() {
   initTheme();
   state.bootstrap = await api.bootstrap();
-  await fetchEntries();
+  await fetchEntries({ forceDetail: true });
 }
 
 boot().catch((err) => {
-  document.body.innerHTML = `<div style="padding:40px;font-family:sans-serif">Failed to start Paper: ${err.message}</div>`;
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'padding:40px;font-family:sans-serif';
+  wrap.textContent = `Failed to start Paper: ${err?.message || 'Unknown error'}`;
+  document.body.replaceChildren(wrap);
 });

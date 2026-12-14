@@ -56,9 +56,7 @@ async function buildVendorBundle() {
   ensureDir(vendorDir);
 
   const entrySource = `
-    export { marked, Marked } from 'marked';
     import DOMPurify from 'dompurify';
-    import hljs from 'highlight.js/lib/common';
     import {
       createIcons,
       Check,
@@ -108,7 +106,7 @@ async function buildVendorBundle() {
       X,
     };
 
-    export { DOMPurify, hljs, createIcons, icons };
+    export { DOMPurify, createIcons, icons };
   `;
 
   await esbuild.build({
@@ -126,17 +124,6 @@ async function buildVendorBundle() {
   });
 }
 
-function copyHighlightStyles() {
-  const hljsOut = path.join(vendorDir, 'hljs');
-  ensureDir(hljsOut);
-  const stylesSrc = path.join(nodeModulesDir, 'highlight.js', 'styles');
-  fs.copyFileSync(path.join(stylesSrc, 'github.min.css'), path.join(hljsOut, 'github.min.css'));
-  fs.copyFileSync(
-    path.join(stylesSrc, 'github-dark.min.css'),
-    path.join(hljsOut, 'github-dark.min.css')
-  );
-}
-
 async function main() {
   if (fs.existsSync(vendorDir)) {
     fs.rmSync(vendorDir, { recursive: true, force: true });
@@ -147,7 +134,6 @@ async function main() {
   copyFontPackage('@fontsource-variable/newsreader', 'newsreader');
   copyFontPackage('@fontsource-variable/inter', 'inter');
   copyFontPackage('@fontsource-variable/jetbrains-mono', 'jetbrains-mono');
-  copyHighlightStyles();
 
   // Copy logo assets into renderer assets
   const buildLogoSvg = path.join(rootDir, 'build', 'logo.svg');

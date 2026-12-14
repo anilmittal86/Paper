@@ -12,6 +12,8 @@ import { escapeHtml, hydrateIcons, wordStats } from '../markdownRenderer.js';
 
 let activeEditor = null;
 
+const MAX_CLIENT_IMAGE_BYTES = 15 * 1024 * 1024;
+
 export function destroyStudioEditor() {
   if (activeEditor) {
     activeEditor.destroy();
@@ -22,6 +24,124 @@ export function destroyStudioEditor() {
 export function getActiveEditorMarkdown() {
   if (!activeEditor) return '';
   return activeEditor.getMarkdown();
+}
+
+export function normalizeSafeLinkUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  const stripped = trimmed.replace(/[\u0000-\u0020]+/g, '');
+  if (/^(#|\/(?!\/))/.test(stripped)) return trimmed;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(stripped)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
+        return parsed.toString();
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  try {
+    return new URL(`https://${trimmed}`).toString();
+  } catch {
+    return null;
+  }
+}
+
+export function syncStudioRevisionsDrawer(container, state, handlers) {
+  if (!container) return;
+  const drawer = container.querySelector('#studioRevisionsDrawer');
+  if (!drawer) return;
+
+  drawer.hidden = !state.revisionsOpen;
+  const histBtn = container.querySelector('#studioHistoryBtn');
+  if (histBtn) {
+    histBtn.classList.toggle('is-active', Boolean(state.revisionsOpen));
+  }
+
+  if (!state.revisionsOpen) {
+    drawer.innerHTML = '';
+    return;
+  }
+
+  drawer.innerHTML = `
+    <div class="revisions-header">
+      <strong style="font-size:0.86rem;">Revision History</strong>
+      <button id="closeRevisionsBtn" class="btn btn-ghost btn-icon" type="button">
+        <i data-lucide="x" style="width:14px;height:14px"></i>
+      </button>
+    </div>
+    <div class="revisions-list">
+      ${
+        state.revisions.length > 0
+          ? state.revisions
+              .map(
+                (rev) => `
+            <div class="revision-item">
+              <div class="revision-item-date">${escapeHtml(formatFullDate(rev.savedAt))}</div>
+              <div style="font-size:0.82rem;font-weight:600;margin-bottom:4px;">${escapeHtml(
+                rev.title || 'Untitled'
+              )}</div>
+              <div style="font-size:0.76rem;color:var(--ink-secondary);margin-bottom:8px;max-height:52px;overflow:hidden;">
+                ${escapeHtml(rev.content.slice(0, 140))}
+              </div>
+              <button class="btn btn-sm" type="button" data-restore-rev="${rev.id}">
+                Restore This Version
+              </button>
+            </div>`
+              )
+              .join('')
+          : '<p style="font-size:0.81rem;color:var(--ink-muted);padding:12px;">No saved revisions yet. Press Ctrl+S or click Save to record a snapshot.</p>'
+      }
+    </div>
+  `;
+  hydrateIcons(drawer);
+  drawer.querySelector('#closeRevisionsBtn')?.addEventListener('click', handlers.onCloseRevisions);
+  drawer.querySelectorAll('[data-restore-rev]').forEach((btn) => {
+    btn.addEventListener('click', () => handlers.onRestoreRevision(Number(btn.dataset.restoreRev)));
+  });
+}
+
+export function syncStudioFocusButton(container, focusMode) {
+  const focusBtn = container?.querySelector('#studioFocusBtn');
+  if (!focusBtn) return;
+  focusBtn.classList.toggle('is-active', Boolean(focusMode));
+  focusBtn.innerHTML = `
+    <i data-lucide="${focusMode ? 'minimize-2' : 'maximize-2'}" style="width:14px;height:14px"></i>
+    <span class="studio-focus-label">${focusMode ? 'Exit Focus' : 'Focus'}</span>
+  `;
+  hydrateIcons(focusBtn);
+}
+
+export function syncStudioHeader(container, state, doc) {
+  if (!container || !doc) return;
+  const isPersisted = Boolean(doc.id);
+
+  const pinBtn = container.querySelector('#studioPinBtn');
+  if (pinBtn) {
+    pinBtn.classList.toggle('is-active', Boolean(doc.pinned));
+    const pinLabel = pinBtn.querySelector('.studio-pin-label');
+    if (pinLabel) pinLabel.textContent = doc.pinned ? 'Pinned' : 'Pin';
+  }
+
+  const saveInd = container.querySelector('#studioSaveIndicator');
+  if (saveInd) {
+    saveInd.textContent = doc.dirty ? 'Unsaved...' : isPersisted ? 'Saved' : 'Draft';
+  }
+
+  const histBtn = container.querySelector('#studioHistoryBtn');
+  if (histBtn) {
+    histBtn.hidden = !isPersisted;
+    histBtn.classList.toggle('is-active', Boolean(state.revisionsOpen));
+    const countEl = histBtn.querySelector('#studioHistoryCount');
+    if (countEl) countEl.textContent = String(doc.revisionCount || 0);
+  }
+
+  const delBtn = container.querySelector('#studioDeleteBtn');
+  if (delBtn) {
+    delBtn.hidden = !isPersisted;
+  }
 }
 
 function formatFullDate(iso) {
@@ -101,53 +221,17 @@ export function renderStudioPane(container, state, doc, handlers) {
 
   const isPersisted = Boolean(doc.id);
 
-  const revisionsHtml = state.revisionsOpen
-    ? `
-      <aside class="revisions-drawer">
-        <div class="revisions-header">
-          <strong style="font-size:0.86rem;">Revision History</strong>
-          <button id="closeRevisionsBtn" class="btn btn-ghost btn-icon" type="button">
-            <i data-lucide="x" style="width:14px;height:14px"></i>
-          </button>
-        </div>
-        <div class="revisions-list">
-          ${
-            state.revisions.length > 0
-              ? state.revisions
-                  .map(
-                    (rev) => `
-                <div class="revision-item">
-                  <div class="revision-item-date">${escapeHtml(formatFullDate(rev.savedAt))}</div>
-                  <div style="font-size:0.82rem;font-weight:600;margin-bottom:4px;">${escapeHtml(
-                    rev.title || 'Untitled'
-                  )}</div>
-                  <div style="font-size:0.76rem;color:var(--ink-secondary);margin-bottom:8px;max-height:52px;overflow:hidden;">
-                    ${escapeHtml(rev.content.slice(0, 140))}
-                  </div>
-                  <button class="btn btn-sm" type="button" data-restore-rev="${rev.id}">
-                    Restore This Version
-                  </button>
-                </div>`
-                  )
-                  .join('')
-              : '<p style="font-size:0.81rem;color:var(--ink-muted);padding:12px;">No saved revisions yet. Press Ctrl+S or click Save to record a snapshot.</p>'
-          }
-        </div>
-      </aside>
-    `
-    : '';
-
   container.innerHTML = `
     <div class="detail-topbar">
       <div class="detail-topbar-left">
         <button id="studioFocusBtn" class="btn btn-ghost btn-sm ${state.focusMode ? 'is-active' : ''}" type="button" title="Focus Mode">
           <i data-lucide="${state.focusMode ? 'minimize-2' : 'maximize-2'}" style="width:14px;height:14px"></i>
-          ${state.focusMode ? 'Exit Focus' : 'Focus'}
+          <span class="studio-focus-label">${state.focusMode ? 'Exit Focus' : 'Focus'}</span>
         </button>
 
         <button id="studioPinBtn" class="btn btn-ghost btn-sm ${doc.pinned ? 'is-active' : ''}" type="button" title="Pin entry">
           <i data-lucide="pin" style="width:13px;height:13px"></i>
-          ${doc.pinned ? 'Pinned' : 'Pin'}
+          <span class="studio-pin-label">${doc.pinned ? 'Pinned' : 'Pin'}</span>
         </button>
       </div>
 
@@ -161,17 +245,13 @@ export function renderStudioPane(container, state, doc, handlers) {
           Save
         </button>
 
-        ${
-          isPersisted
-            ? `<button id="studioHistoryBtn" class="btn btn-ghost btn-sm ${state.revisionsOpen ? 'is-active' : ''}" type="button" title="Revision History">
-                 <i data-lucide="history" style="width:13px;height:13px"></i>
-                 ${doc.revisionCount || 0}
-               </button>
-               <button id="studioDeleteBtn" class="btn btn-ghost btn-icon btn-danger" type="button" title="Delete Entry">
-                 <i data-lucide="trash-2" style="width:14px;height:14px"></i>
-               </button>`
-            : ''
-        }
+        <button id="studioHistoryBtn" class="btn btn-ghost btn-sm ${state.revisionsOpen ? 'is-active' : ''}" type="button" title="Revision History" ${isPersisted ? '' : 'hidden'}>
+          <i data-lucide="history" style="width:13px;height:13px"></i>
+          <span id="studioHistoryCount">${doc.revisionCount || 0}</span>
+        </button>
+        <button id="studioDeleteBtn" class="btn btn-ghost btn-icon btn-danger" type="button" title="Delete Entry" ${isPersisted ? '' : 'hidden'}>
+          <i data-lucide="trash-2" style="width:14px;height:14px"></i>
+        </button>
       </div>
     </div>
 
@@ -222,11 +302,12 @@ export function renderStudioPane(container, state, doc, handlers) {
           <div id="studioEditorMount" class="studio-editor-mount prose"></div>
         </div>
       </div>
-      ${revisionsHtml}
+      <aside id="studioRevisionsDrawer" class="revisions-drawer" ${state.revisionsOpen ? '' : 'hidden'}></aside>
     </div>
   `;
 
   hydrateIcons(container);
+  syncStudioRevisionsDrawer(container, state, handlers);
 
   const titleEl = container.querySelector('#studioTitleInput');
   const tagsEl = container.querySelector('#studioTagsInput');
@@ -267,6 +348,17 @@ export function renderStudioPane(container, state, doc, handlers) {
         link: {
           openOnClick: false,
           autolink: true,
+          protocols: ['http', 'https', 'mailto'],
+          HTMLAttributes: {
+            rel: 'noopener noreferrer',
+          },
+          isAllowedUri: (url, ctx) => {
+            if (typeof ctx?.defaultValidate === 'function' && !ctx.defaultValidate(url)) {
+              return false;
+            }
+            const stripped = String(url || '').replace(/[\u0000-\u0020]+/g, '');
+            return /^(https?:|mailto:|#|\/(?!\/))/i.test(stripped);
+          },
         },
       }),
       Placeholder.configure({
@@ -317,16 +409,26 @@ export function renderStudioPane(container, state, doc, handlers) {
         event.preventDefault();
         const file = imgItem.getAsFile();
         if (!file) return true;
-        file.arrayBuffer().then(async (arr) => {
-          const att = await handlers.onPasteImageBytes(
-            new Uint8Array(arr),
-            file.name || 'pasted-image.png',
-            file.type
-          );
-          if (att?.url && activeEditor) {
-            activeEditor.chain().focus().setImage({ src: att.url, alt: att.filename }).run();
-          }
-        });
+        if (file.size > MAX_CLIENT_IMAGE_BYTES) {
+          handlers.onInvalidLink?.('Image exceeds 15 MB limit.');
+          return true;
+        }
+        const targetEditor = activeEditor;
+        file
+          .arrayBuffer()
+          .then(async (arr) => {
+            const att = await handlers.onPasteImageBytes(
+              new Uint8Array(arr),
+              file.name || 'pasted-image.png',
+              file.type
+            );
+            if (att?.url && activeEditor === targetEditor && !targetEditor.isDestroyed) {
+              targetEditor.chain().focus().setImage({ src: att.url, alt: att.filename }).run();
+            }
+          })
+          .catch((err) => {
+            handlers.onInvalidLink?.(err?.message || 'Failed to insert pasted image.');
+          });
         return true;
       },
       handleDrop: (_view, event) => {
@@ -335,15 +437,24 @@ export function renderStudioPane(container, state, doc, handlers) {
         );
         if (!files.length) return false;
         event.preventDefault();
+        const targetEditor = activeEditor;
         (async () => {
           for (const file of files) {
-            const att = await handlers.onPasteImageBytes(
-              new Uint8Array(await file.arrayBuffer()),
-              file.name,
-              file.type
-            );
-            if (att?.url && activeEditor) {
-              activeEditor.chain().focus().setImage({ src: att.url, alt: att.filename }).run();
+            if (file.size > MAX_CLIENT_IMAGE_BYTES) {
+              handlers.onInvalidLink?.(`"${file.name}" exceeds 15 MB limit.`);
+              continue;
+            }
+            try {
+              const att = await handlers.onPasteImageBytes(
+                new Uint8Array(await file.arrayBuffer()),
+                file.name,
+                file.type
+              );
+              if (att?.url && activeEditor === targetEditor && !targetEditor.isDestroyed) {
+                targetEditor.chain().focus().setImage({ src: att.url, alt: att.filename }).run();
+              }
+            } catch (err) {
+              handlers.onInvalidLink?.(err?.message || 'Failed to insert dropped image.');
             }
           }
         })();
@@ -361,11 +472,6 @@ export function renderStudioPane(container, state, doc, handlers) {
   container.querySelector('#studioSaveBtn').addEventListener('click', () => handlers.onSaveNow());
   container.querySelector('#studioHistoryBtn')?.addEventListener('click', handlers.onToggleRevisions);
   container.querySelector('#studioDeleteBtn')?.addEventListener('click', handlers.onDelete);
-  container.querySelector('#closeRevisionsBtn')?.addEventListener('click', handlers.onCloseRevisions);
-
-  container.querySelectorAll('[data-restore-rev]').forEach((btn) => {
-    btn.addEventListener('click', () => handlers.onRestoreRevision(Number(btn.dataset.restoreRev)));
-  });
 
   titleEl.addEventListener('input', () => {
     saveIndicator.textContent = 'Unsaved...';
@@ -407,7 +513,12 @@ export function renderStudioPane(container, state, doc, handlers) {
       if (url === '') {
         activeEditor.chain().focus().unsetLink().run();
       } else {
-        activeEditor.chain().focus().setLink({ href: url }).run();
+        const safeUrl = normalizeSafeLinkUrl(url);
+        if (!safeUrl) {
+          handlers.onInvalidLink?.('Blocked unsafe URL protocol. Use http://, https://, or mailto:.');
+          return;
+        }
+        activeEditor.chain().focus().setLink({ href: safeUrl }).run();
       }
     } else if (fmt === 'image') {
       const att = await handlers.onPickImage();

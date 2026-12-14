@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  isValidEntryId,
+  isSafeExternalUrl,
   slugify,
   makeUniqueSlug,
   sanitizeTags,
@@ -52,4 +54,26 @@ test('normalizeEntryInput unifies entries as local private notes with optional t
     validateEntryFields(normalizeEntryInput({ title: '', content: '   ' })),
     'Write something before saving.'
   );
+});
+
+test('slugify guards Windows reserved device names and validation helpers enforce safe IDs and URLs', () => {
+  for (const reserved of ['con', 'PRN', 'Aux', 'nul', 'com1', 'LPT9']) {
+    const slug = slugify(reserved);
+    assert.equal(slug, `${reserved.toLowerCase()}-note`);
+  }
+
+  assert.equal(isValidEntryId('123e4567-e89b-12d3-a456-426614174000'), true);
+  assert.equal(isValidEntryId('note_1-a'), true);
+  assert.equal(isValidEntryId(''), false);
+  assert.equal(isValidEntryId('../escape'), false);
+  assert.equal(isValidEntryId('a/b'), false);
+  assert.equal(isValidEntryId(null), false);
+
+  assert.equal(isSafeExternalUrl('https://example.com/path?q=1'), true);
+  assert.equal(isSafeExternalUrl('http://localhost:3000'), true);
+  assert.equal(isSafeExternalUrl('mailto:team@example.com'), true);
+  assert.equal(isSafeExternalUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeExternalUrl('data:text/html,<script>alert(1)</script>'), false);
+  assert.equal(isSafeExternalUrl('file:///C:/Windows/System32/calc.exe'), false);
+  assert.equal(isSafeExternalUrl('vbscript:msgbox(1)'), false);
 });

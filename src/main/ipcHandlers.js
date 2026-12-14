@@ -2,6 +2,71 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { isSafeExternalUrl, isValidEntryId } = require('../shared/validation');
+const { MAX_ATTACHMENT_BYTES } = require('./attachmentService');
+
+const MAX_IMPORT_JSON_BYTES = 50 * 1024 * 1024;
+
+function isPlainObject(val) {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+function assertPlainObject(val, label = 'payload') {
+  if (!isPlainObject(val)) {
+    throw Object.assign(new Error(`Invalid ${label}: expected object.`), { statusCode: 400 });
+  }
+  return val;
+}
+
+function assertNonEmptyString(val, label = 'identifier', maxLen = 200) {
+  if (typeof val !== 'string' || !val.trim() || val.length > maxLen) {
+    throw Object.assign(new Error(`Invalid ${label}.`), { statusCode: 400 });
+  }
+  return val.trim();
+}
+
+function assertValidId(val, label = 'entry ID') {
+  const str = assertNonEmptyString(val, label, 128);
+  if (!isValidEntryId(str)) {
+    throw Object.assign(new Error(`Invalid ${label}.`), { statusCode: 400 });
+  }
+  return str;
+}
+
+function assertPositiveInt(val, label = 'revision ID') {
+  const num = Number(val);
+  if (!Number.isSafeInteger(num) || num <= 0) {
+    throw Object.assign(new Error(`Invalid ${label}.`), { statusCode: 400 });
+  }
+  return num;
+}
+
+function toBoundedAttachmentBuffer(bytes) {
+  let byteLength = 0;
+  let view = null;
+
+  if (Buffer.isBuffer(bytes)) {
+    byteLength = bytes.byteLength;
+    view = bytes;
+  } else if (ArrayBuffer.isView(bytes)) {
+    byteLength = bytes.byteLength;
+    view = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  } else if (bytes instanceof ArrayBuffer) {
+    byteLength = bytes.byteLength;
+    view = new Uint8Array(bytes);
+  } else {
+    throw Object.assign(new Error('Invalid attachment byte payload.'), { statusCode: 400 });
+  }
+
+  if (byteLength === 0) {
+    throw Object.assign(new Error('Empty attachment data.'), { statusCode: 400 });
+  }
+  if (byteLength > MAX_ATTACHMENT_BYTES) {
+    throw Object.assign(new Error('Image exceeds 15 MB limit.'), { statusCode: 413 });
+  }
+
+  return Buffer.isBuffer(view) ? view : Buffer.from(view);
+}
 
 function wrapHandler(fn) {
   return async (event, ...args) => {
@@ -53,8 +118,9 @@ function registerIpcHandlers({
   ipcMain.handle(
     'entries:list',
     wrapHandler((_e, filter) => {
+      const safeFilter = filter === undefined || filter === null ? {} : assertPlainObject(filter, 'filter');
       return {
-        entries: db.listEntries(filter || {}),
+        entries: db.listEntries(safeFilter),
         counts: db.getCounts(),
         tags: db.listTags({ status: 'active' }),
       };
@@ -64,7 +130,8 @@ function registerIpcHandlers({
   ipcMain.handle(
     'entries:get',
     wrapHandler((_e, idOrSlug) => {
-      const entry = db.getEntry(idOrSlug);
+      const key = assertNonEmptyString(idOrSlug, 'entry identifier', 180);
+      const entry = db.getEntry(key);
       if (!entry) {
         throw Object.assign(new Error('Entry not found.'), { statusCode: 404 });
       }
@@ -75,7 +142,8 @@ function registerIpcHandlers({
   ipcMain.handle(
     'entries:create',
     wrapHandler((_e, payload) => {
-      const entry = db.createEntry(payload || {});
+      const validPayload = assertPlainObject(payload, 'entry payload');
+      const entry = db.createEntry(validPayload);
       return {
         entry,
         counts: db.getCounts(),
@@ -86,10 +154,16 @@ function registerIpcHandlers({
 
   ipcMain.handle(
     'entries:update',
-    wrapHandler((_e, { id, patch, saveRevision = true }) => {
-      const entry = db.updateEntry(id, patch || {}, { saveRevision });
+    wrapHandler((_e, payload) => {
+      const body = assertPlainObject(payload, 'update payload');
+      const id = assertValidId(body.id, 'entry ID');
+      const patch = body.patch === undefined ? {} : assertPlainObject(body.patch, 'entry patch');
+      const saveRevision = body.saveRevision === undefined ? true : Boolean(body.saveRevision);
+      const forceSnapshot = Boolean(body.forceSnapshot);
+      const entry = db.updateEntry(id, patch, { saveRevision, forceSnapshot });
       return {
         entry,
+        snapshotCreated: Boolean(entry.snapshotCreated),
         counts: db.getCounts(),
         tags: db.listTags({ status: 'active' }),
       };
@@ -99,7 +173,9 @@ function registerIpcHandlers({
   ipcMain.handle(
     'entries:deletePermanent',
     wrapHandler((_e, id) => {
-      db.deleteEntryPermanently(id);
+      const validId = assertValidId(id, 'entry ID');
+      db.deleteEntryPermanently(validId);
+      db.pruneOrphanedAttachments(ctx.layout.attachmentsDir, { graceMs: 60 * 60 * 1000 });
       return {
         counts: db.getCounts(),
         tags: db.listTags({ status: 'active' }),
@@ -110,13 +186,17 @@ function registerIpcHandlers({
   ipcMain.handle(
     'entries:revisions',
     wrapHandler((_e, entryId) => {
-      return db.listRevisions(entryId);
+      const validId = assertValidId(entryId, 'entry ID');
+      return db.listRevisions(validId);
     })
   );
 
   ipcMain.handle(
     'entries:restoreRevision',
-    wrapHandler((_e, { entryId, revisionId }) => {
+    wrapHandler((_e, payload) => {
+      const body = assertPlainObject(payload, 'restore payload');
+      const entryId = assertValidId(body.entryId, 'entry ID');
+      const revisionId = assertPositiveInt(body.revisionId, 'revision ID');
       const entry = db.restoreRevision(entryId, revisionId);
       return {
         entry,
@@ -129,7 +209,8 @@ function registerIpcHandlers({
   ipcMain.handle(
     'site:update',
     wrapHandler((_e, profile) => {
-      return db.setSiteProfile(profile);
+      const validProfile = assertPlainObject(profile, 'workspace profile');
+      return db.setSiteProfile(validProfile);
     })
   );
 
@@ -155,8 +236,14 @@ function registerIpcHandlers({
   ipcMain.handle(
     'attachments:saveBytes',
     wrapHandler((_e, payload) => {
-      const { bytes, filename, mimeType } = payload || {};
-      const buf = Buffer.from(bytes);
+      const body = assertPlainObject(payload, 'attachment payload');
+      const buf = toBoundedAttachmentBuffer(body.bytes);
+      const filename =
+        typeof body.filename === 'string' && body.filename.trim()
+          ? body.filename.trim().slice(0, 180)
+          : 'image.png';
+      const mimeType =
+        typeof body.mimeType === 'string' ? body.mimeType.trim().slice(0, 80) : '';
       return attachmentService.saveBuffer({ buffer: buf, filename, mimeType });
     })
   );
@@ -198,7 +285,7 @@ function registerIpcHandlers({
         properties: ['openDirectory', 'createDirectory'],
       });
       if (res.canceled || !res.filePaths?.length) return { canceled: true };
-      const stamp = new Date().toISOString().slice(0, 10);
+      const stamp = new Date().toISOString().replace(/:/g, '').replace('T', '-').slice(0, 17);
       const target = path.join(res.filePaths[0], `paper-markdown-${stamp}`);
       const out = exportService.exportMarkdownFolder(target);
       await shell.openPath(out.path);
@@ -217,7 +304,17 @@ function registerIpcHandlers({
         filters: [{ name: 'JSON Archive', extensions: ['json'] }],
       });
       if (res.canceled || !res.filePaths?.length) return { canceled: true };
-      const raw = JSON.parse(fs.readFileSync(res.filePaths[0], 'utf8'));
+      const filePath = res.filePaths[0];
+      const stat = fs.statSync(filePath);
+      if (stat.size > MAX_IMPORT_JSON_BYTES) {
+        throw Object.assign(new Error('Backup JSON file exceeds 50 MB limit.'), { statusCode: 413 });
+      }
+      let raw;
+      try {
+        raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      } catch {
+        throw Object.assign(new Error('Invalid JSON backup file.'), { statusCode: 400 });
+      }
       const result = db.importBackupBundle(raw);
       return {
         canceled: false,
@@ -231,14 +328,19 @@ function registerIpcHandlers({
   ipcMain.handle(
     'system:openExternal',
     wrapHandler(async (_e, rawUrl) => {
-      const parsed = new URL(String(rawUrl || ''));
-      if (!['http:', 'https:', 'mailto:'].includes(parsed.protocol)) {
+      if (typeof rawUrl !== 'string' || !isSafeExternalUrl(rawUrl)) {
         throw Object.assign(new Error('Blocked unsafe URL protocol.'), { statusCode: 400 });
       }
+      const parsed = new URL(rawUrl.trim());
       await shell.openExternal(parsed.toString());
       return { ok: true };
     })
   );
 }
 
-module.exports = { registerIpcHandlers };
+module.exports = {
+  registerIpcHandlers,
+  toBoundedAttachmentBuffer,
+  assertPlainObject,
+  assertValidId,
+};

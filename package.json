@@ -1,11 +1,12 @@
 {
   "name": "paper",
   "productName": "Paper",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Minimalist Writing App. Your data is local and private.",
   "main": "src/main/index.js",
   "author": "Paper",
-  "license": "MIT",
+  "license": "UNLICENSED",
+  "private": true,
   "engines": {
     "node": ">=22.0.0"
   },
@@ -13,6 +14,7 @@
     "sync-vendor": "node scripts/sync-vendor.js",
     "start": "npm run sync-vendor && node scripts/launch-electron.js",
     "dev": "npm run sync-vendor && node scripts/launch-electron.js --dev",
+    "smoke-test": "npm run sync-vendor && node scripts/launch-electron.js --smoke-test",
     "test": "node --test tests/*.test.js",
     "dist": "npm run sync-vendor && node scripts/build-single-exe.js"
   },
@@ -23,7 +25,6 @@
     "@fontsource-variable/newsreader": "^5.2.6",
     "@tiptap/core": "^3.35.2",
     "@tiptap/extension-image": "^3.35.2",
-    "@tiptap/extension-link": "^3.35.2",
     "@tiptap/extension-placeholder": "^3.35.2",
     "@tiptap/extension-task-item": "^3.35.2",
     "@tiptap/extension-task-list": "^3.35.2",
@@ -34,9 +35,7 @@
     "electron": "^40.0.0",
     "electron-builder": "^26.0.12",
     "esbuild": "^0.28.2",
-    "highlight.js": "^11.11.1",
-    "lucide": "^1.0.0",
-    "marked": "^15.0.0"
+    "lucide": "^1.0.0"
   },
   "build": {
     "appId": "com.paper.writing",
@@ -54,6 +53,10 @@
       "package.json"
     ],
     "asar": true,
+    "asarUnpack": [
+      "build/app.ico",
+      "build/icon.png"
+    ],
     "win": {
       "target": [
         {

@@ -258,25 +258,6 @@
   display: inline-flex;
 }
 
-.list-controls-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 0.76rem;
-  color: var(--ink-muted);
-}
-
-.sort-select {
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  border-radius: var(--radius-sm);
-  padding: 3px 7px;
-  font-size: 0.76rem;
-  color: var(--ink-secondary);
-  outline: none;
-}
-
 .list-scroll {
   flex: 1;
   overflow-y: auto;
@@ -321,43 +302,6 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-}
-
-/* Bottom Statusbar */
-.statusbar {
-  height: 26px;
-  flex-shrink: 0;
-  background: var(--bg-sidebar);
-  border-top: 1px solid var(--border);
-  padding: 0 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-family: var(--font-mono);
-  font-size: 0.71rem;
-  color: var(--ink-muted);
-}
-
-.statusbar-group {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
-}
-
-.statusbar-btn {
-  background: none;
-  border: none;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.statusbar-btn:hover {
-  color: var(--ink);
 }
 
 @media (max-width: 980px) {

@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { computeStats } = require('../shared/markdown');
 const {
+  isValidEntryId,
   makeUniqueSlug,
   normalizeEntryInput,
   validateEntryFields,
@@ -12,6 +13,8 @@ const {
 } = require('../shared/validation');
 
 const MAX_REVISIONS_PER_ENTRY = 30;
+const PERIODIC_SNAPSHOT_MS = 5 * 60 * 1000;
+const ASSET_REF_RE = /vault-asset:\/\/local\/([A-Za-z0-9._-]+)/g;
 
 function createSqliteConnection(dbPath) {
   const { DatabaseSync } = require('node:sqlite');
@@ -300,36 +303,41 @@ class JournalDatabase {
 
   _hydrateEntries(rows) {
     if (!rows.length) return [];
-    const ids = rows.map((r) => r.id);
-    const placeholders = ids.map(() => '?').join(',');
-    const tagRows = this.db
-      .prepare(
-        `SELECT et.entry_id, t.name
-         FROM entry_tags et
-         JOIN tags t ON t.id = et.tag_id
-         WHERE et.entry_id IN (${placeholders})
-         ORDER BY t.name ASC`
-      )
-      .all(...ids);
-
-    const revRows = this.db
-      .prepare(
-        `SELECT entry_id, COUNT(*) AS cnt
-         FROM entry_revisions
-         WHERE entry_id IN (${placeholders})
-         GROUP BY entry_id`
-      )
-      .all(...ids);
-
     const tagsByEntry = new Map();
-    for (const r of tagRows) {
-      if (!tagsByEntry.has(r.entry_id)) tagsByEntry.set(r.entry_id, []);
-      tagsByEntry.get(r.entry_id).push(r.name);
-    }
-
     const revByEntry = new Map();
-    for (const r of revRows) {
-      revByEntry.set(r.entry_id, Number(r.cnt));
+    const CHUNK_SIZE = 500;
+
+    for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+      const chunk = rows.slice(i, i + CHUNK_SIZE);
+      const ids = chunk.map((r) => r.id);
+      const placeholders = ids.map(() => '?').join(',');
+
+      const tagRows = this.db
+        .prepare(
+          `SELECT et.entry_id, t.name
+           FROM entry_tags et
+           JOIN tags t ON t.id = et.tag_id
+           WHERE et.entry_id IN (${placeholders})
+           ORDER BY t.name ASC`
+        )
+        .all(...ids);
+
+      const revRows = this.db
+        .prepare(
+          `SELECT entry_id, COUNT(*) AS cnt
+           FROM entry_revisions
+           WHERE entry_id IN (${placeholders})
+           GROUP BY entry_id`
+        )
+        .all(...ids);
+
+      for (const r of tagRows) {
+        if (!tagsByEntry.has(r.entry_id)) tagsByEntry.set(r.entry_id, []);
+        tagsByEntry.get(r.entry_id).push(r.name);
+      }
+      for (const r of revRows) {
+        revByEntry.set(r.entry_id, Number(r.cnt));
+      }
     }
 
     return rows.map((row) => ({
@@ -363,7 +371,7 @@ class JournalDatabase {
     return tokens.map((t) => `"${t}"*`).join(' AND ');
   }
 
-  listEntries(options = {}) {
+  listEntries(options = {}, { useFts = this.ftsAvailable } = {}) {
     const {
       type = null,
       noteKind = null,
@@ -372,7 +380,7 @@ class JournalDatabase {
       tag = null,
       search = '',
       sort = 'updated',
-      limit = 500,
+      limit = 5000,
       offset = 0,
     } = options;
 
@@ -402,7 +410,7 @@ class JournalDatabase {
     }
 
     const trimmedSearch = String(search || '').trim();
-    const ftsQuery = trimmedSearch && this.ftsAvailable ? this._buildFtsQuery(trimmedSearch) : null;
+    const ftsQuery = trimmedSearch && useFts ? this._buildFtsQuery(trimmedSearch) : null;
 
     let selectSnippet = 'NULL AS snippet';
     let joinClause = '';
@@ -414,9 +422,12 @@ class JournalDatabase {
         params.push(ftsQuery);
         selectSnippet = "snippet(entries_fts, 2, '<mark>', '</mark>', '…', 24) AS snippet";
       } else {
-        const like = `%${trimmedSearch.toLowerCase()}%`;
-        where.push('(LOWER(e.title) LIKE ? OR LOWER(e.content) LIKE ?)');
-        params.push(like, like);
+        const escaped = trimmedSearch.toLowerCase().replace(/[\\%_]/g, '\\$&');
+        const like = `%${escaped}%`;
+        where.push(
+          "(LOWER(e.title) LIKE ? ESCAPE '\\' OR LOWER(e.content) LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM entry_tags et JOIN tags t ON t.id = et.tag_id WHERE et.entry_id = e.id AND LOWER(t.name) LIKE ? ESCAPE '\\'))"
+        );
+        params.push(like, like, like);
       }
     }
 
@@ -439,7 +450,7 @@ class JournalDatabase {
       LIMIT ? OFFSET ?
     `;
 
-    params.push(Math.max(1, Math.min(2000, Number(limit) || 500)), Math.max(0, Number(offset) || 0));
+    params.push(Math.max(1, Math.min(10000, Number(limit) || 5000)), Math.max(0, Number(offset) || 0));
 
     let rows;
     try {
@@ -456,13 +467,21 @@ class JournalDatabase {
   }
 
   _listWithLikeFallback(options) {
-    const prevFts = this.ftsAvailable;
-    this.ftsAvailable = false;
-    try {
-      return this.listEntries(options);
-    } finally {
-      this.ftsAvailable = prevFts;
-    }
+    return this.listEntries(options, { useFts: false });
+  }
+
+  listAllEntriesForExport({ status = 'all' } = {}) {
+    const where = status && status !== 'all' ? 'WHERE e.status = ?' : '';
+    const params = status && status !== 'all' ? [status] : [];
+    const rows = this.db
+      .prepare(
+        `SELECT e.*, NULL AS snippet
+         FROM entries e
+         ${where}
+         ORDER BY e.pinned DESC, e.updated_at DESC`
+      )
+      .all(...params);
+    return this._hydrateEntries(rows);
   }
 
   getEntry(idOrSlug) {
@@ -474,15 +493,24 @@ class JournalDatabase {
   }
 
   createEntry(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw Object.assign(new Error('Invalid entry payload.'), { statusCode: 400 });
+    }
     const normalized = normalizeEntryInput(input);
     const errMsg = validateEntryFields(normalized);
     if (errMsg) {
       throw Object.assign(new Error(errMsg), { statusCode: 400 });
     }
 
+    if (input.id !== undefined && !isValidEntryId(input.id)) {
+      throw Object.assign(new Error('Invalid entry ID.'), { statusCode: 400 });
+    }
     const id = input.id || crypto.randomUUID();
-    const nowIso = input.createdAt || new Date().toISOString();
-    const updatedIso = input.updatedAt || nowIso;
+    const validIso = (v, fallback) =>
+      typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : fallback;
+    const defaultNow = new Date().toISOString();
+    const nowIso = validIso(input.createdAt, defaultNow);
+    const updatedIso = validIso(input.updatedAt, nowIso);
 
     const stats = computeStats(normalized.content);
 
@@ -523,7 +551,7 @@ class JournalDatabase {
     });
   }
 
-  updateEntry(id, patch, { saveRevision = true } = {}) {
+  updateEntry(id, patch, { saveRevision = true, forceSnapshot = false } = {}) {
     const existing = this.getEntry(id);
     if (!existing) {
       throw Object.assign(new Error('Entry not found.'), { statusCode: 404 });
@@ -537,12 +565,84 @@ class JournalDatabase {
 
     const nowIso = new Date().toISOString();
     const stats = computeStats(normalized.content);
-
+    const existingTagsJson = JSON.stringify(existing.tags || []);
+    const newTagsJson = JSON.stringify(normalized.tags);
     const contentChanged =
-      existing.title !== normalized.title || existing.content !== normalized.content;
+      existing.title !== normalized.title ||
+      existing.content !== normalized.content ||
+      existingTagsJson !== newTagsJson;
+
+    const differsFromRevision = (title, content, tagsJson, rev) => {
+      if (!rev) return Boolean(title || content);
+      return rev.title !== title || rev.content !== content || rev.tags_json !== tagsJson;
+    };
 
     return this._inTransaction(() => {
-      if (saveRevision && contentChanged && (existing.title || existing.content)) {
+      const latestRev = this.db
+        .prepare(
+          `SELECT id, title, content, tags_json, saved_at
+           FROM entry_revisions
+           WHERE entry_id = ?
+           ORDER BY id DESC
+           LIMIT 1`
+        )
+        .get(existing.id);
+
+      const referenceIso = latestRev ? latestRev.saved_at : existing.createdAt;
+      const referenceMs = Date.parse(referenceIso);
+      const periodicDue = !Number.isNaN(referenceMs) && Date.now() - referenceMs >= PERIODIC_SNAPSHOT_MS;
+
+      const hasNewContent = Boolean(normalized.title || normalized.content);
+      const hasExistingContent = Boolean(existing.title || existing.content);
+
+      let revisionToWrite = null;
+      if (saveRevision && forceSnapshot) {
+        if (hasNewContent && differsFromRevision(normalized.title, normalized.content, newTagsJson, latestRev)) {
+          revisionToWrite = {
+            title: normalized.title,
+            content: normalized.content,
+            tagsJson: newTagsJson,
+            savedAt: nowIso,
+          };
+        }
+      } else if (saveRevision) {
+        if (
+          contentChanged &&
+          hasExistingContent &&
+          differsFromRevision(existing.title, existing.content, existingTagsJson, latestRev)
+        ) {
+          revisionToWrite = {
+            title: existing.title,
+            content: existing.content,
+            tagsJson: existingTagsJson,
+            savedAt: existing.updatedAt || nowIso,
+          };
+        } else if (
+          hasNewContent &&
+          differsFromRevision(normalized.title, normalized.content, newTagsJson, latestRev)
+        ) {
+          revisionToWrite = {
+            title: normalized.title,
+            content: normalized.content,
+            tagsJson: newTagsJson,
+            savedAt: nowIso,
+          };
+        }
+      } else if (
+        periodicDue &&
+        hasNewContent &&
+        differsFromRevision(normalized.title, normalized.content, newTagsJson, latestRev)
+      ) {
+        revisionToWrite = {
+          title: normalized.title,
+          content: normalized.content,
+          tagsJson: newTagsJson,
+          savedAt: nowIso,
+        };
+      }
+
+      let snapshotCreated = false;
+      if (revisionToWrite) {
         this.db
           .prepare(
             `INSERT INTO entry_revisions (entry_id, title, content, tags_json, saved_at)
@@ -550,10 +650,10 @@ class JournalDatabase {
           )
           .run(
             existing.id,
-            existing.title,
-            existing.content,
-            JSON.stringify(existing.tags || []),
-            existing.updatedAt || nowIso
+            revisionToWrite.title,
+            revisionToWrite.content,
+            revisionToWrite.tagsJson,
+            revisionToWrite.savedAt
           );
 
         // Trim older revisions beyond MAX_REVISIONS_PER_ENTRY
@@ -566,6 +666,8 @@ class JournalDatabase {
                )`
           )
           .run(existing.id, existing.id, MAX_REVISIONS_PER_ENTRY);
+
+        snapshotCreated = true;
       }
 
       const taken = this._takenSlugs(existing.id);
@@ -615,8 +717,11 @@ class JournalDatabase {
         );
 
       this._syncTagsForEntry(existing.id, normalized.tags);
+      this._pruneUnusedTags();
       this._syncFtsForEntry(existing.id, normalized.title, normalized.content, normalized.tags);
-      return this.getEntry(existing.id);
+      const updated = this.getEntry(existing.id);
+      updated.snapshotCreated = snapshotCreated;
+      return updated;
     });
   }
 
@@ -741,6 +846,68 @@ class JournalDatabase {
     return { id, filename, mimeType, byteSize, sha256, relativePath, createdAt: now };
   }
 
+  replaceAttachmentRecord(id, { filename, mimeType, byteSize, sha256, relativePath }) {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE attachments
+         SET filename = ?, mime_type = ?, byte_size = ?, sha256 = ?, relative_path = ?, created_at = ?
+         WHERE id = ?`
+      )
+      .run(filename, mimeType, byteSize, sha256, relativePath, now, id);
+    return { id, filename, mimeType, byteSize, sha256, relativePath, createdAt: now };
+  }
+
+  pruneOrphanedAttachments(attachmentsDir, { graceMs = 0 } = {}) {
+    const referenced = new Set();
+    for (const row of this.db.prepare('SELECT content FROM entries').all()) {
+      for (const m of String(row.content || '').matchAll(ASSET_REF_RE)) {
+        referenced.add(m[1]);
+      }
+    }
+    for (const row of this.db.prepare('SELECT content FROM entry_revisions').all()) {
+      for (const m of String(row.content || '').matchAll(ASSET_REF_RE)) {
+        referenced.add(m[1]);
+      }
+    }
+
+    const nowMs = Date.now();
+    const allRows = this.db
+      .prepare('SELECT id, relative_path AS relativePath, created_at AS createdAt FROM attachments')
+      .all();
+
+    let removedCount = 0;
+    const rootResolved = attachmentsDir ? path.resolve(attachmentsDir) : null;
+    for (const att of allRows) {
+      if (referenced.has(att.relativePath)) continue;
+      if (graceMs > 0) {
+        const createdMs = Date.parse(att.createdAt);
+        if (!Number.isNaN(createdMs) && nowMs - createdMs < graceMs) continue;
+      }
+
+      this.db.prepare('DELETE FROM attachments WHERE id = ?').run(att.id);
+      if (rootResolved) {
+        const full = path.resolve(rootResolved, String(att.relativePath || ''));
+        const rel = path.relative(
+          process.platform === 'win32' ? rootResolved.toLowerCase() : rootResolved,
+          process.platform === 'win32' ? full.toLowerCase() : full
+        );
+        if (rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.existsSync(full)) {
+          try {
+            if (fs.statSync(full).isFile()) {
+              fs.unlinkSync(full);
+            }
+          } catch {
+            // ignore locked file during cleanup
+          }
+        }
+      }
+      removedCount += 1;
+    }
+
+    return removedCount;
+  }
+
   findAttachmentBySha(sha256) {
     return this.db
       .prepare(
@@ -764,21 +931,29 @@ class JournalDatabase {
     if (!bundle || typeof bundle !== 'object' || !Array.isArray(bundle.posts)) {
       throw Object.assign(new Error('Invalid backup archive format.'), { statusCode: 400 });
     }
+    const checkByIdStmt = this.db.prepare('SELECT 1 FROM entries WHERE id = ? LIMIT 1');
+    const validIsoOrNow = (val, fallback) =>
+      typeof val === 'string' && !Number.isNaN(Date.parse(val)) ? val : fallback;
+
     let added = 0;
     let skipped = 0;
+    let invalid = 0;
     this._inTransaction(() => {
       if (bundle.site && typeof bundle.site === 'object') {
         this.setSiteProfile(bundle.site);
       }
       for (const raw of bundle.posts) {
-        if (!raw || typeof raw !== 'object') continue;
-        const exists = raw.id ? this.getEntry(raw.id) : null;
-        if (exists) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+          invalid += 1;
+          continue;
+        }
+        const safeId = isValidEntryId(raw.id) ? raw.id : undefined;
+        if (safeId && checkByIdStmt.get(safeId)) {
           skipped += 1;
           continue;
         }
-        this.createEntry({
-          id: raw.id,
+        const candidate = {
+          id: safeId,
           slug: raw.slug,
           type: raw.type,
           status: raw.status || 'active',
@@ -786,21 +961,41 @@ class JournalDatabase {
           title: raw.title,
           content: raw.content,
           tags: raw.tags,
-          createdAt: raw.createdAt,
-          updatedAt: raw.updatedAt,
-        });
+          createdAt: validIsoOrNow(raw.createdAt, new Date().toISOString()),
+          updatedAt: validIsoOrNow(raw.updatedAt, new Date().toISOString()),
+        };
+        if (validateEntryFields(normalizeEntryInput(candidate))) {
+          invalid += 1;
+          continue;
+        }
+        this.createEntry(candidate);
         added += 1;
       }
     });
-    return { added, skipped };
+    return { added, skipped, invalid };
   }
 
   backupTo(destPath) {
-    const safePath = destPath.replace(/'/g, "''");
-    if (fs.existsSync(destPath)) {
-      fs.unlinkSync(destPath);
+    if (typeof destPath !== 'string' || !destPath.trim() || destPath.includes('\0')) {
+      throw Object.assign(new Error('Invalid backup destination path.'), { statusCode: 400 });
     }
-    this.db.exec(`VACUUM INTO '${safePath}'`);
+    const resolved = path.resolve(destPath);
+    const dir = path.dirname(resolved);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const tmpPath = `${resolved}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    const safeTmpPath = tmpPath.replace(/'/g, "''");
+    try {
+      this.db.exec(`VACUUM INTO '${safeTmpPath}'`);
+      fs.renameSync(tmpPath, resolved);
+    } finally {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore temp cleanup failure
+      }
+    }
   }
 }
 

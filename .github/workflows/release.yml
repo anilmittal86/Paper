@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build & Publish Windows Installer
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Run Electron smoke test
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP ("paper-smoke-" + [guid]::NewGuid().ToString("N"))
+          $env:PAPER_USER_DATA_DIR = $tmp
+          $env:PAPER_DATA_DIR = $tmp
+          try {
+            npm run smoke-test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item Env:PAPER_USER_DATA_DIR -ErrorAction SilentlyContinue
+            Remove-Item Env:PAPER_DATA_DIR -ErrorAction SilentlyContinue
+            if (Test-Path $tmp) {
+              Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: Build single-file Paper-Setup.exe installer
+        shell: pwsh
+        env:
+          OPT_CSC_LINK: ${{ secrets.CSC_LINK }}
+          OPT_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          if (-not [string]::IsNullOrWhiteSpace($env:OPT_CSC_LINK)) {
+            $env:CSC_LINK = $env:OPT_CSC_LINK
+            if (-not [string]::IsNullOrWhiteSpace($env:OPT_CSC_KEY_PASSWORD)) {
+              $env:CSC_KEY_PASSWORD = $env:OPT_CSC_KEY_PASSWORD
+            }
+            Write-Host "Authenticode code signing configured via repository secrets."
+          } else {
+            Write-Host "CSC_LINK secret not set; building unsigned installer."
+          }
+          npm run dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-Item dist/Paper-Setup.exe
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($exe.Name)" | Set-Content -Path "dist/Paper-Setup.exe.sha256" -Encoding Ascii
+
+      - name: Upload installer build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Paper-Setup-win-x64
+          path: |
+            dist/Paper-Setup.exe
+            dist/Paper-Setup.exe.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/Paper-Setup.exe
+            dist/Paper-Setup.exe.sha256

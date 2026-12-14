@@ -106,12 +106,85 @@ test('StorageManager resolves local data dir and creates rolling backups cleanly
       posts: [
         { id: 'dup-1', title: 'One', content: 'First' },
         { id: 'new-2', title: 'Two', content: 'Second' },
+        { title: '', content: '   ' },
+        { id: 'dup-1', title: 'One Duplicate', content: 'Ignored' },
       ],
     });
     assert.equal(importedBundle.added, 2);
+    assert.equal(importedBundle.skipped, 1);
+    assert.equal(importedBundle.invalid, 1);
     assert.equal(db.getEntry('new-2').title, 'Two');
+
+    // Autosave (saveRevision: false) followed by explicit Ctrl+S (forceSnapshot: true) creates a revision
+    const note = db.createEntry({
+      title: 'Revision Test',
+      content: 'Initial version',
+      tags: ['keep-tag', 'drop-tag'],
+    });
+    const afterAutosave = db.updateEntry(
+      note.id,
+      { title: 'Revision Test', content: 'Autosaved content', tags: ['keep-tag'] },
+      { saveRevision: false }
+    );
+    assert.equal(afterAutosave.revisionCount, 0);
+    // Unused tag pruned on updateEntry
+    assert.equal(db.listTags().some((t) => t.name === 'drop-tag'), false);
+
+    const afterCtrlS = db.updateEntry(
+      note.id,
+      { title: 'Revision Test', content: 'Autosaved content', tags: ['keep-tag'] },
+      { saveRevision: true, forceSnapshot: true }
+    );
+    assert.equal(afterCtrlS.snapshotCreated, true);
+    assert.equal(afterCtrlS.revisionCount, 1);
+
+    const secondCtrlS = db.updateEntry(
+      note.id,
+      { title: 'Revision Test', content: 'Autosaved content', tags: ['keep-tag'] },
+      { saveRevision: true, forceSnapshot: true }
+    );
+    assert.equal(secondCtrlS.snapshotCreated, false);
+    assert.equal(secondCtrlS.revisionCount, 1);
+
+    // LIKE fallback escapes % and _ literally without mutating ftsAvailable
+    db.createEntry({ title: 'Literal Match', content: 'Progress 100%_complete now' });
+    db.createEntry({ title: 'False Match', content: 'Progress 1000Xcomplete now' });
+    const likeHits = db.listEntries({ search: '100%_complete' }, { useFts: false });
+    assert.equal(likeHits.length, 1);
+    assert.equal(likeHits[0].title, 'Literal Match');
+
+    // listAllEntriesForExport returns > 2000 entries cleanly using chunked hydration
+    db._inTransaction(() => {
+      for (let i = 0; i < 2010; i += 1) {
+        db.createEntry({ title: `Bulk ${i}`, content: `Bulk body ${i}` });
+      }
+    });
+    assert.equal(db.listAllEntriesForExport({ status: 'all' }).length >= 2015, true);
+
+    // Invalid entry IDs / non-object createEntry payloads fail with 400
+    assert.throws(() => db.createEntry(null), (err) => err.statusCode === 400);
+    assert.throws(
+      () => db.createEntry({ id: '../bad-id', title: 'Bad', content: 'Body' }),
+      (err) => err.statusCode === 400
+    );
+
+    // backupTo validates path and overwrites atomically without preserving temp files
+    assert.throws(() => db.backupTo(''), (err) => err.statusCode === 400);
+    assert.throws(() => db.backupTo('bad\0path.db'), (err) => err.statusCode === 400);
+    const atomicBackup = path.join(dirForBackup(root), 'atomic-copy.db');
+    db.backupTo(atomicBackup);
+    db.backupTo(atomicBackup);
+    assert.equal(fs.existsSync(atomicBackup), true);
+    const leftoverTemps = fs
+      .readdirSync(path.dirname(atomicBackup))
+      .filter((name) => name.endsWith('.tmp'));
+    assert.equal(leftoverTemps.length, 0);
   } finally {
     db.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+function dirForBackup(root) {
+  return path.join(root, 'atomic-backups');
+}

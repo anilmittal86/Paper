@@ -28,17 +28,30 @@ export function showConfirmDialog(
     hydrateIcons(backdrop);
 
     const finish = (val) => {
+      document.removeEventListener('keydown', onKeyDown, true);
       backdrop.hidden = true;
       backdrop.innerHTML = '';
       resolve(val);
     };
 
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finish(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+
+    const cancelBtn = backdrop.querySelector('#dlgCancelBtn');
+    const okBtn = backdrop.querySelector('#dlgOkBtn');
     backdrop.querySelector('#dlgCloseBtn').addEventListener('click', () => finish(false));
-    backdrop.querySelector('#dlgCancelBtn').addEventListener('click', () => finish(false));
-    backdrop.querySelector('#dlgOkBtn').addEventListener('click', () => finish(true));
+    cancelBtn.addEventListener('click', () => finish(false));
+    okBtn.addEventListener('click', () => finish(true));
     backdrop.onclick = (e) => {
       if (e.target === backdrop) finish(false);
     };
+    setTimeout(() => (danger ? cancelBtn : okBtn).focus(), 10);
   });
 }
 
@@ -76,10 +89,20 @@ export function showPromptDialog(
 
     const input = backdrop.querySelector('#prmInput');
     const finish = (val) => {
+      document.removeEventListener('keydown', onKeyDown, true);
       backdrop.hidden = true;
       backdrop.innerHTML = '';
       resolve(val);
     };
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finish(null);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
 
     backdrop.querySelector('#prmCloseBtn').addEventListener('click', () => finish(null));
     backdrop.querySelector('#prmCancelBtn').addEventListener('click', () => finish(null));
