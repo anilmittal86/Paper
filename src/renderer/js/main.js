@@ -1,5 +1,3 @@
-import { hydrateIcons } from './markdownRenderer.js';
-import { renderLockScreen } from './views/lockScreen.js';
 import { renderSidebar } from './views/sidebar.js';
 import { renderEntryList, updateEntryListCards } from './views/entryList.js';
 import {
@@ -10,15 +8,13 @@ import {
 import { openCommandPalette } from './views/commandPalette.js';
 import { openSettingsModal, showConfirmDialog, showPromptDialog } from './views/modals.js';
 
-const api = window.journalAPI;
+const api = window.paperAPI;
 
 const els = {
-  lockScreen: document.getElementById('lockScreen'),
   workspaceShell: document.getElementById('workspaceShell'),
   sidebarPane: document.getElementById('sidebarPane'),
   listPane: document.getElementById('listPane'),
   detailPane: document.getElementById('detailPane'),
-  statusBar: document.getElementById('statusBar'),
   paletteBackdrop: document.getElementById('paletteBackdrop'),
   modalBackdrop: document.getElementById('modalBackdrop'),
   dialogBackdrop: document.getElementById('dialogBackdrop'),
@@ -69,11 +65,11 @@ function applyTheme(theme) {
     els.hljsLightCss.disabled = false;
     els.hljsDarkCss.disabled = true;
   }
-  localStorage.setItem('journal_theme', state.theme);
+  localStorage.setItem('paper_theme', state.theme);
 }
 
 function initTheme() {
-  const saved = localStorage.getItem('journal_theme');
+  const saved = localStorage.getItem('paper_theme');
   const prefersDark =
     window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   applyTheme(saved || (prefersDark ? 'dark' : 'light'));
@@ -86,7 +82,6 @@ function docFromEntry(entry) {
     title: entry.title || '',
     tagsText: (entry.tags || []).join(', '),
     content: entry.content || '',
-    visibility: entry.visibility || 'private',
     pinned: Boolean(entry.pinned),
     revisionCount: entry.revisionCount || 0,
     updatedAt: entry.updatedAt || null,
@@ -105,8 +100,6 @@ function buildQueryFromFilter() {
 
   if (f.tag) return query;
   if (f.navKey === 'pinned') query.pinnedOnly = true;
-  else if (f.navKey === 'private') query.visibility = 'private';
-  else if (f.navKey === 'public') query.visibility = 'public';
   return query;
 }
 
@@ -146,39 +139,9 @@ async function fetchEntries({ preserveSearchFocus = false } = {}) {
   if (preserveSearchFocus) {
     renderSidebar(els.sidebarPane, state, sidebarHandlers);
     updateEntryListCards(els.listPane, state, listHandlers);
-    renderStatusBar();
   } else {
     renderWorkspace();
   }
-}
-
-function renderStatusBar() {
-  if (!state.bootstrap?.authState?.unlocked) {
-    els.statusBar.innerHTML = '';
-    return;
-  }
-  const { vaultDir, appVersion, lanStatus, counts = {} } = state.bootstrap;
-  const lanText = lanStatus?.running ? `LAN :${lanStatus.port}` : 'Air-Gapped (No Ports)';
-
-  els.statusBar.innerHTML = `
-    <div class="statusbar-group">
-      <button id="sbOpenVault" class="statusbar-btn" type="button" title="Open Local Vault Folder">
-        <i data-lucide="database" style="width:12px;height:12px"></i>
-        <span>SQLite Vault · ${counts.allActive || 0} Entries</span>
-      </button>
-      <span style="opacity:0.65;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px;">${vaultDir}</span>
-    </div>
-    <div class="statusbar-group">
-      <button id="sbLanBtn" class="statusbar-btn" type="button">
-        <i data-lucide="radio" style="width:12px;height:12px"></i>
-        <span>${lanText}</span>
-      </button>
-      <span>v${appVersion}</span>
-    </div>
-  `;
-  hydrateIcons(els.statusBar);
-  els.statusBar.querySelector('#sbOpenVault')?.addEventListener('click', () => api.openVaultFolder('vault'));
-  els.statusBar.querySelector('#sbLanBtn')?.addEventListener('click', () => openSettings('lan'));
 }
 
 function renderDetail() {
@@ -194,26 +157,12 @@ function renderDetail() {
 }
 
 function renderWorkspace() {
-  if (!state.bootstrap?.authState?.unlocked) {
-    destroyStudioEditor();
-    els.lockScreen.hidden = false;
-    els.workspaceShell.hidden = true;
-    els.statusBar.hidden = true;
-    renderLockScreen(els.lockScreen, state, lockHandlers);
-    return;
-  }
-
-  els.lockScreen.hidden = true;
-  els.workspaceShell.hidden = false;
-  els.statusBar.hidden = false;
-
   els.workspaceShell.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
   els.workspaceShell.classList.toggle('focus-mode', state.focusMode);
 
   renderSidebar(els.sidebarPane, state, sidebarHandlers);
   renderEntryList(els.listPane, state, listHandlers);
   renderDetail();
-  renderStatusBar();
 }
 
 function toggleSidebar() {
@@ -260,7 +209,6 @@ async function startNewEntry() {
     title: '',
     tagsText: state.filter.tag || '',
     content: '',
-    visibility: 'private',
     pinned: false,
     revisionCount: 0,
     updatedAt: null,
@@ -291,8 +239,6 @@ async function saveCurrentDoc({ commitRevision = true, silent = false } = {}) {
   state.saving = true;
   const payload = {
     type: 'note',
-    noteKind: null,
-    visibility: doc.visibility,
     pinned: doc.pinned,
     title: doc.title.trim(),
     content: doc.content,
@@ -327,20 +273,16 @@ async function saveCurrentDoc({ commitRevision = true, silent = false } = {}) {
       state.allCachedEntries = listRes.entries;
     }
 
-    // Update sidebar, list, and status without recreating TipTap editor & losing focus
     renderSidebar(els.sidebarPane, state, sidebarHandlers);
     updateEntryListCards(els.listPane, state, listHandlers);
-    renderStatusBar();
 
     const saveInd = els.detailPane.querySelector('#studioSaveIndicator');
     if (saveInd) saveInd.textContent = 'Saved';
     const histBtn = els.detailPane.querySelector('#studioHistoryBtn');
     if (histBtn) histBtn.lastChild.textContent = ` ${doc.revisionCount}`;
 
-    if (wasNew) {
-      // Refresh topbar delete/history buttons once draft acquires an ID, preserving selection/focus?
-      // Only re-render topbar controls gently if explicit save; otherwise next navigation renders them cleanly.
-      if (!silent) renderDetail();
+    if (wasNew && !silent) {
+      renderDetail();
     }
 
     if (!silent) {
@@ -359,69 +301,32 @@ function openSettings(tab = 'general') {
     onSaveProfile: async (profile) => {
       state.bootstrap.site = await api.updateSiteProfile(profile);
       renderSidebar(els.sidebarPane, state, sidebarHandlers);
-      showToast('Publication profile saved');
-    },
-    onOpenVaultFolder: (target) => api.openVaultFolder(target),
-    onChangeVaultLocation: async () => {
-      const res = await api.changeVaultLocation();
-      if (res.canceled) return false;
-      state.bootstrap = res.bootstrap;
-      state.selectedEntryId = null;
-      state.currentDoc = null;
-      await fetchEntries();
-      showToast('Switched local vault location');
-      return true;
+      showToast('Settings saved');
     },
     onCreateBackup: async () => {
       const res = await api.createBackup();
       state.bootstrap.backups = res.backups;
-      showToast('SQLite backup created');
+      showToast('Local snapshot created');
     },
-    onUpdateSecurity: async (policy) => {
-      state.bootstrap = await api.authUpdateSecurity(policy);
-      showToast('Security policy updated');
-    },
-    onChangePassword: async (payload) => {
-      await api.authChangePassword(payload);
-      showToast('Author passphrase updated');
-    },
-    onLanStart: async (opts) => {
-      state.bootstrap.lanStatus = await api.lanStart(opts);
-      renderSidebar(els.sidebarPane, state, sidebarHandlers);
-      renderStatusBar();
-      showToast(`LAN Reader running on port ${state.bootstrap.lanStatus.port}`);
-    },
-    onLanStop: async () => {
-      state.bootstrap.lanStatus = await api.lanStop();
-      renderSidebar(els.sidebarPane, state, sidebarHandlers);
-      renderStatusBar();
-      showToast('LAN Reader stopped');
-    },
-    onOpenExternal: (url) => api.openExternal(url),
     onExportJson: async () => {
-      const res = await api.exportJson({ includePrivate: true });
-      if (!res.canceled) showToast(`Exported ${res.count} entries to JSON`);
+      const res = await api.exportJson();
+      if (!res.canceled) showToast(`Exported ${res.count} notes to JSON`);
     },
     onExportMarkdown: async () => {
-      const res = await api.exportMarkdown({ includePrivate: true });
+      const res = await api.exportMarkdown();
       if (!res.canceled) showToast(`Exported ${res.count} Markdown files`);
-    },
-    onExportStaticSite: async () => {
-      const res = await api.exportStaticSite();
-      if (!res.canceled) showToast(`Built offline static HTML site (${res.count} public entries)`);
     },
     onImportJson: async () => {
       const res = await api.importJsonBackup();
       if (!res.canceled) {
         await fetchEntries();
-        showToast(`Imported ${res.added} entries (${res.skipped} skipped)`);
+        showToast(`Imported ${res.added} notes (${res.skipped} skipped)`);
       }
     },
   });
 }
 
 function handleOpenPalette() {
-  if (!state.bootstrap?.authState?.unlocked) return;
   openCommandPalette(els.paletteBackdrop, state, {
     onNewEntry: startNewEntry,
     onToggleTheme: () => {
@@ -432,45 +337,12 @@ function handleOpenPalette() {
     onCreateBackup: async () => {
       const res = await api.createBackup();
       state.bootstrap.backups = res.backups;
-      showToast('SQLite backup created');
+      showToast('Local snapshot created');
     },
-    onOpenVaultFolder: (t) => api.openVaultFolder(t),
     onOpenSettings: openSettings,
-    onExportStaticSite: async () => {
-      const res = await api.exportStaticSite();
-      if (!res.canceled) showToast(`Built offline static site (${res.count} public entries)`);
-    },
-    onLockVault: lockVaultNow,
     onSelectEntry: selectEntry,
   });
 }
-
-async function lockVaultNow() {
-  await flushCurrentDocIfDirty({ commitRevision: true });
-  destroyStudioEditor();
-  state.currentDoc = null;
-  state.selectedEntryId = null;
-  state.entries = [];
-  state.allCachedEntries = [];
-  state.bootstrap = await api.authLock();
-  renderWorkspace();
-}
-
-const lockHandlers = {
-  onSetup: async (payload) => {
-    state.bootstrap = await api.authSetup(payload);
-    await fetchEntries();
-    showToast('Vault initialized & unlocked');
-  },
-  onUnlock: async (payload) => {
-    state.bootstrap = await api.authUnlock(payload);
-    await fetchEntries();
-  },
-  onUnlockTrusted: async () => {
-    state.bootstrap = await api.authUnlockTrusted();
-    await fetchEntries();
-  },
-};
 
 const sidebarHandlers = {
   onNewEntry: startNewEntry,
@@ -491,7 +363,6 @@ const sidebarHandlers = {
     applyTheme(state.theme === 'dark' ? 'light' : 'dark');
     renderSidebar(els.sidebarPane, state, sidebarHandlers);
   },
-  onLockVault: lockVaultNow,
 };
 
 const listHandlers = {
@@ -531,15 +402,6 @@ const studioHandlers = {
     scheduleAutosave();
   },
   onSaveNow: () => saveCurrentDoc({ commitRevision: true, silent: false }),
-  onToggleVisibility: async () => {
-    if (!state.currentDoc) return;
-    const nextVis = state.currentDoc.visibility === 'public' ? 'private' : 'public';
-    state.currentDoc.visibility = nextVis;
-    state.currentDoc.dirty = true;
-    await saveCurrentDoc({ commitRevision: false, silent: true });
-    renderDetail();
-    showToast(nextVis === 'public' ? 'Public' : 'Private');
-  },
   onTogglePin: async () => {
     if (!state.currentDoc) return;
     state.currentDoc.pinned = !state.currentDoc.pinned;
@@ -575,10 +437,10 @@ const studioHandlers = {
   },
   onDelete: async () => {
     if (!state.currentDoc?.id) return;
-    const label = state.currentDoc.title ? `"${state.currentDoc.title}"` : 'this entry';
+    const label = state.currentDoc.title ? `"${state.currentDoc.title}"` : 'this note';
     const ok = await showConfirmDialog(els.dialogBackdrop, {
-      title: 'Delete Entry?',
-      message: `Delete ${label}? Automatic local SQLite backups remain in vault/backups/.`,
+      title: 'Delete Note?',
+      message: `Delete ${label}? This cannot be undone.`,
       confirmLabel: 'Delete',
       danger: true,
     });
@@ -589,7 +451,7 @@ const studioHandlers = {
     state.currentDoc = null;
     state.revisionsOpen = false;
     await fetchEntries();
-    showToast('Entry deleted');
+    showToast('Note deleted');
   },
   onPromptLink: (initialValue = '') =>
     showPromptDialog(els.dialogBackdrop, {
@@ -603,7 +465,7 @@ const studioHandlers = {
     try {
       const res = await api.pickAndSaveAttachment();
       if (res.canceled) return null;
-      showToast('Image stored in local vault');
+      showToast('Image added');
       return res.attachment;
     } catch (err) {
       showToast(err.message);
@@ -613,7 +475,7 @@ const studioHandlers = {
   onPasteImageBytes: async (bytes, filename, mimeType) => {
     try {
       const att = await api.saveAttachmentBytes(bytes, filename, mimeType);
-      showToast('Image stored in local vault');
+      showToast('Image added');
       return att;
     } catch (err) {
       showToast(err.message);
@@ -623,10 +485,7 @@ const studioHandlers = {
   onOpenExternal: (url) => api.openExternal(url),
 };
 
-// Global Keyboard Shortcuts
 window.addEventListener('keydown', (e) => {
-  if (!state.bootstrap?.authState?.unlocked) return;
-
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
 
@@ -656,9 +515,6 @@ window.addEventListener('keydown', (e) => {
   } else if (mod && key === ',') {
     e.preventDefault();
     openSettings('general');
-  } else if (mod && key === 'l') {
-    e.preventDefault();
-    lockVaultNow();
   } else if (e.key === 'Escape') {
     if (!els.dialogBackdrop.hidden) return;
     if (!els.paletteBackdrop.hidden) {
@@ -674,54 +530,22 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-let lastPing = 0;
-function pingActivity() {
-  const now = Date.now();
-  if (now - lastPing > 30000 && state.bootstrap?.authState?.unlocked) {
-    lastPing = now;
-    api.touchActivity().catch(() => {});
-  }
-}
-window.addEventListener('pointerdown', pingActivity);
-window.addEventListener('keydown', pingActivity);
-
-api.onVaultLocked(async () => {
-  destroyStudioEditor();
-  state.currentDoc = null;
-  state.selectedEntryId = null;
-  state.entries = [];
-  state.bootstrap = await api.bootstrap();
-  renderWorkspace();
-  showToast('Vault auto-locked due to inactivity');
-});
-
-api.onMenuCommand(async (cmd) => {
-  if (!state.bootstrap?.authState?.unlocked) return;
+api.onMenuCommand((cmd) => {
   if (cmd === 'new-entry') startNewEntry();
   else if (cmd === 'command-palette') handleOpenPalette();
-  else if (cmd === 'lock-vault') lockVaultNow();
   else if (cmd === 'toggle-sidebar') toggleSidebar();
   else if (cmd === 'toggle-theme') {
     applyTheme(state.theme === 'dark' ? 'light' : 'dark');
     renderSidebar(els.sidebarPane, state, sidebarHandlers);
   } else if (cmd === 'open-settings') openSettings('general');
-  else if (cmd === 'create-backup') {
-    const res = await api.createBackup();
-    state.bootstrap.backups = res.backups;
-    showToast('SQLite backup created');
-  }
 });
 
 async function boot() {
   initTheme();
   state.bootstrap = await api.bootstrap();
-  if (state.bootstrap.authState.unlocked) {
-    await fetchEntries();
-  } else {
-    renderWorkspace();
-  }
+  await fetchEntries();
 }
 
 boot().catch((err) => {
-  document.body.innerHTML = `<div style="padding:40px;font-family:sans-serif">Failed to boot local journal: ${err.message}</div>`;
+  document.body.innerHTML = `<div style="padding:40px;font-family:sans-serif">Failed to start Paper: ${err.message}</div>`;
 });

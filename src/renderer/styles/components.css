@@ -165,14 +165,6 @@
   background: var(--accent-soft);
 }
 
-.entry-card.is-private {
-  border-left: 3px solid var(--border-strong);
-}
-
-.entry-card.is-selected.is-private {
-  border-left-color: var(--accent);
-}
-
 .entry-card-top {
   display: flex;
   align-items: center;
@@ -185,47 +177,6 @@
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
-}
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border-radius: 999px;
-  padding: 1px 7px;
-  font-size: 0.69rem;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
-.badge-blog {
-  background: var(--bg-subtle);
-  color: var(--ink-secondary);
-}
-
-.badge-thought {
-  background: var(--thought-bg);
-  color: var(--thought-ink);
-}
-
-.badge-idea {
-  background: var(--idea-bg);
-  color: var(--idea-ink);
-}
-
-.badge-dream {
-  background: var(--dream-bg);
-  color: var(--dream-ink);
-}
-
-.badge-vis-public {
-  background: var(--public-bg);
-  color: var(--public-ink);
-}
-
-.badge-vis-private {
-  background: var(--private-bg);
-  color: var(--private-ink);
 }
 
 .entry-card-date {
@@ -280,37 +231,6 @@
   background: var(--bg-subtle);
   padding: 1px 6px;
   border-radius: 999px;
-}
-
-/* Visibility Toggle Pill */
-.visibility-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  border: 1px solid transparent;
-}
-
-.visibility-pill.is-public {
-  background: var(--public-bg);
-  color: var(--public-ink);
-  border-color: var(--public-border);
-}
-
-.visibility-pill.is-private {
-  background: var(--private-bg);
-  color: var(--private-ink);
-  border-color: var(--private-border);
-}
-
-.vis-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
 }
 
 /* Segmented Control */
@@ -548,9 +468,9 @@ kbd {
 }
 
 .notice-banner {
-  background: var(--public-bg);
-  color: var(--public-ink);
-  border: 1px solid var(--public-border);
+  background: var(--notice-bg);
+  color: var(--notice-ink);
+  border: 1px solid var(--notice-border);
   border-radius: var(--radius-sm);
   padding: 9px 12px;
   font-size: 0.82rem;

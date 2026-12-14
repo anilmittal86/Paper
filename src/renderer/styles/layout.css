@@ -173,31 +173,6 @@
   gap: 4px;
 }
 
-.lan-pill-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 6px 9px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  font-size: 0.76rem;
-  color: var(--ink-secondary);
-}
-
-.lan-pill-btn:hover {
-  border-color: var(--border-strong);
-  color: var(--ink);
-}
-
-.lan-pill-btn.is-live {
-  border-color: var(--public-border);
-  background: var(--public-bg);
-  color: var(--public-ink);
-}
-
 /* Middle Master List Pane */
 .list-pane {
   width: 356px;

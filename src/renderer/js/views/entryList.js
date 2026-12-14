@@ -1,10 +1,8 @@
 import { escapeHtml, hydrateIcons, sanitizeSnippetHtml } from '../markdownRenderer.js';
 
 const NAV_LABELS = {
-  all: 'All Entries',
+  all: 'All Notes',
   pinned: 'Pinned',
-  private: 'Private',
-  public: 'Public',
 };
 
 function formatShortDate(iso) {
@@ -24,11 +22,11 @@ function buildCardsMarkup(entries, selectedEntryId, filter) {
   if (entries.length === 0) {
     return `
       <div style="text-align:center;padding:44px 14px;color:var(--ink-muted);font-size:0.86rem;">
-        <p style="margin:0 0 12px;">No entries yet.</p>
+        <p style="margin:0 0 12px;">No notes yet.</p>
         ${
           filter.search || filter.tag
             ? '<button id="clearFiltersBtn" class="btn btn-sm" type="button">Clear Search</button>'
-            : '<button id="emptyNewBtn" class="btn btn-primary btn-sm" type="button">Write First Entry</button>'
+            : '<button id="emptyNewBtn" class="btn btn-primary btn-sm" type="button">Write First Note</button>'
         }
       </div>
     `;
@@ -37,7 +35,6 @@ function buildCardsMarkup(entries, selectedEntryId, filter) {
   return entries
     .map((entry) => {
       const isSelected = entry.id === selectedEntryId;
-      const isPublic = entry.visibility === 'public';
       const snippetHtml = entry.snippet
         ? sanitizeSnippetHtml(entry.snippet)
         : escapeHtml(entry.excerpt || '');
@@ -45,16 +42,13 @@ function buildCardsMarkup(entries, selectedEntryId, filter) {
 
       return `
         <button
-          class="entry-card ${isSelected ? 'is-selected' : ''} ${!isPublic ? 'is-private' : ''}"
+          class="entry-card ${isSelected ? 'is-selected' : ''}"
           type="button"
           data-entry-id="${escapeHtml(entry.id)}"
         >
           <div class="entry-card-top">
             <div class="entry-card-badges">
               ${entry.pinned ? '<i data-lucide="pin" style="width:12px;height:12px;color:var(--accent)"></i>' : ''}
-              <span class="badge ${isPublic ? 'badge-vis-public' : 'badge-vis-private'}">
-                ${isPublic ? 'Public' : 'Private'}
-              </span>
             </div>
             <span class="entry-card-date">${escapeHtml(formatShortDate(entry.updatedAt))}</span>
           </div>

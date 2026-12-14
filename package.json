@@ -1,10 +1,10 @@
 {
-  "name": "anil-mittal-journal",
-  "productName": "Anil Mittal Journal",
-  "version": "2.0.0",
-  "description": "Offline-first on-premises personal journal, long-form editorial studio, and local knowledge vault.",
+  "name": "paper",
+  "productName": "Paper",
+  "version": "3.0.0",
+  "description": "Minimalist Writing App. Your data is local and private.",
   "main": "src/main/index.js",
-  "author": "Anil Mittal",
+  "author": "Paper",
   "license": "MIT",
   "engines": {
     "node": ">=22.0.0"
@@ -13,14 +13,10 @@
     "sync-vendor": "node scripts/sync-vendor.js",
     "start": "npm run sync-vendor && node scripts/launch-electron.js",
     "dev": "npm run sync-vendor && node scripts/launch-electron.js --dev",
-    "server": "node src/cli/lanHeadless.js",
     "test": "node --test tests/*.test.js",
-    "pack": "npm run sync-vendor && electron-builder --dir",
-    "dist": "npm run sync-vendor && electron-builder --win nsis portable"
+    "dist": "npm run sync-vendor && node scripts/build-single-exe.js"
   },
-  "dependencies": {
-    "marked": "^15.0.0"
-  },
+  "dependencies": {},
   "devDependencies": {
     "@fontsource-variable/inter": "^5.2.6",
     "@fontsource-variable/jetbrains-mono": "^5.2.6",
@@ -39,12 +35,13 @@
     "electron-builder": "^26.0.12",
     "esbuild": "^0.28.2",
     "highlight.js": "^11.11.1",
-    "lucide": "^1.0.0"
+    "lucide": "^1.0.0",
+    "marked": "^15.0.0"
   },
   "build": {
-    "appId": "com.anilmittal.journal",
-    "productName": "Anil Mittal Journal",
-    "copyright": "Copyright © 2026 Anil Mittal",
+    "appId": "com.paper.writing",
+    "productName": "Paper",
+    "copyright": "Copyright © 2026 Paper",
     "directories": {
       "buildResources": "build",
       "output": "dist"
@@ -64,27 +61,19 @@
           "arch": [
             "x64"
           ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
         }
       ],
       "icon": "build/app.ico",
-      "artifactName": "${productName}-${version}-${arch}.${ext}"
-    },
-    "portable": {
-      "artifactName": "${productName}-Portable-${version}-${arch}.${ext}"
+      "signAndEditExecutable": true,
+      "verifyUpdateCodeSignature": false
     },
     "nsis": {
-      "oneClick": false,
+      "artifactName": "Paper-Setup.exe",
+      "oneClick": true,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Anil Mittal Journal",
+      "shortcutName": "Paper",
       "installerIcon": "build/app.ico",
       "uninstallerIcon": "build/app.ico"
     }

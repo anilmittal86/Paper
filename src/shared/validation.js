@@ -3,8 +3,6 @@
 const crypto = require('node:crypto');
 
 const ENTRY_TYPES = new Set(['blog', 'note']);
-const NOTE_KINDS = new Set(['thought', 'idea', 'dream']);
-const VISIBILITIES = new Set(['private', 'public']);
 const STATUSES = new Set(['active', 'archived', 'trashed']);
 
 function slugify(text, fallbackPrefix = 'entry') {
@@ -63,9 +61,7 @@ function normalizeEntryInput(input, existing = null) {
   const rawType = input.type !== undefined ? input.type : existing?.type || 'note';
   const type = ENTRY_TYPES.has(rawType) ? rawType : 'note';
   const noteKind = null;
-
-  const rawVis = input.visibility !== undefined ? input.visibility : existing?.visibility || 'private';
-  const visibility = VISIBILITIES.has(rawVis) ? rawVis : 'private';
+  const visibility = 'private';
 
   const rawStatus = input.status !== undefined ? input.status : existing?.status || 'active';
   const status = STATUSES.has(rawStatus) ? rawStatus : 'active';
@@ -110,25 +106,23 @@ function validateEntryFields(normalized) {
 }
 
 function normalizeSiteProfile(input, current = {}) {
-  const title = String(input?.title ?? current.title ?? 'Anil Mittal').trim().slice(0, 80);
+  const title = String(input?.title ?? current.title ?? 'Paper').trim().slice(0, 80);
   const subtitle = String(input?.subtitle ?? current.subtitle ?? '').trim().slice(0, 200);
-  const author = String(input?.author ?? current.author ?? title).trim().slice(0, 80);
+  const author = String(input?.author ?? current.author ?? '').trim().slice(0, 80);
 
   if (!title) {
-    throw Object.assign(new Error('Publication title cannot be empty.'), { statusCode: 400 });
+    throw Object.assign(new Error('Workspace title cannot be empty.'), { statusCode: 400 });
   }
 
   return {
     title,
     subtitle,
-    author: author || title,
+    author,
   };
 }
 
 module.exports = {
   ENTRY_TYPES,
-  NOTE_KINDS,
-  VISIBILITIES,
   STATUSES,
   slugify,
   makeUniqueSlug,

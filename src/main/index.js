@@ -11,24 +11,21 @@ const {
   shell,
   protocol,
   net,
-  safeStorage,
 } = require('electron');
 const { pathToFileURL } = require('node:url');
 
-const { VaultManager, readJsonSafe, writeJsonAtomic } = require('./vaultManager');
+const { StorageManager, readJsonSafe, writeJsonAtomic } = require('./storageManager');
 const { JournalDatabase } = require('./database');
-const { AuthService } = require('./authService');
 const { AttachmentService } = require('./attachmentService');
 const { ExportService } = require('./exportService');
-const { LanReaderServer } = require('./lanServer');
 const { registerIpcHandlers } = require('./ipcHandlers');
 
 const APP_ROOT = path.resolve(__dirname, '..', '..');
 const RENDERER_ROOT = path.resolve(__dirname, '..', 'renderer');
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
 
-if (process.env.JOURNAL_USER_DATA_DIR) {
-  app.setPath('userData', path.resolve(process.env.JOURNAL_USER_DATA_DIR));
+if (process.env.PAPER_USER_DATA_DIR) {
+  app.setPath('userData', path.resolve(process.env.PAPER_USER_DATA_DIR));
 }
 
 // Register custom schemes before app.whenReady()
@@ -53,70 +50,14 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
-  app.quit();
-} else {
-  app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
-
-  app.whenReady().then(async () => {
-    registerProtocols();
-    await initializeServices();
-
-    registerIpcHandlers({
-      ipcMain,
-      dialog,
-      shell,
-      app,
-      safeStorage,
-      getWindow: () => mainWindow,
-      ctx,
-    });
-
-    buildApplicationMenu();
-    createMainWindow();
-
-    if (IS_SMOKE_TEST) {
-      mainWindow.webContents.on('console-message', (event) => {
-        if (event.level >= 2) console.error('RENDERER_LOG:', event.level, event.message);
-      });
-      runRendererSmokeTest(mainWindow).then(
-        () => app.exit(0),
-        (err) => {
-          console.error('SMOKE_TEST_FAILED:', err);
-          app.exit(1);
-        }
-      );
-      return;
-    }
-
-    autoLockTimer = setInterval(() => {
-      if (ctx.authService && ctx.authService.checkAutoLock()) {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('app:vault-locked');
-        }
-      }
-    }, 15000);
-  });
-}
-
 let mainWindow = null;
-let autoLockTimer = null;
+let startupBackupTimer = null;
 const ctx = {
   db: null,
-  authService: null,
-  vaultManager: null,
+  storageManager: null,
   attachmentService: null,
   exportService: null,
-  lanServer: null,
   layout: null,
-  migrationNotice: null,
-  switchVaultDirectory: null,
 };
 
 const MIME_MAP = {
@@ -159,8 +100,8 @@ function registerProtocols() {
   });
 
   protocol.handle('vault-asset', (request) => {
-    if (!ctx.attachmentService || !ctx.authService?.getAuthState().unlocked) {
-      return new Response('Unauthorized', { status: 401 });
+    if (!ctx.attachmentService) {
+      return new Response('Not Ready', { status: 503 });
     }
     const url = new URL(request.url);
     const hostPart = url.host && url.host !== 'local' ? url.host : '';
@@ -187,8 +128,8 @@ function loadWindowBounds(userDataDir) {
   const boundsPath = path.join(userDataDir, 'window-state.json');
   const saved = readJsonSafe(boundsPath, null);
   return {
-    width: Math.max(920, Number(saved?.width) || 1280),
-    height: Math.max(640, Number(saved?.height) || 820),
+    width: Math.max(920, Number(saved?.width) || 1240),
+    height: Math.max(640, Number(saved?.height) || 800),
     x: typeof saved?.x === 'number' ? saved.x : undefined,
     y: typeof saved?.y === 'number' ? saved.y : undefined,
     isMaximized: Boolean(saved?.isMaximized),
@@ -214,12 +155,11 @@ function buildApplicationMenu() {
     {
       label: 'File',
       submenu: [
-        { label: 'New Entry', accelerator: 'CmdOrCtrl+N', click: () => sendCmd('new-entry') },
+        { label: 'New Note', accelerator: 'CmdOrCtrl+N', click: () => sendCmd('new-entry') },
         { type: 'separator' },
         { label: 'Command Palette…', accelerator: 'CmdOrCtrl+K', click: () => sendCmd('command-palette') },
-        { label: 'Create Backup Now', click: () => sendCmd('create-backup') },
+        { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => sendCmd('open-settings') },
         { type: 'separator' },
-        { label: 'Lock Vault', accelerator: 'CmdOrCtrl+L', click: () => sendCmd('lock-vault') },
         { role: 'quit' },
       ],
     },
@@ -247,13 +187,6 @@ function buildApplicationMenu() {
         { role: 'togglefullscreen' },
       ],
     },
-    {
-      label: 'Vault',
-      submenu: [
-        { label: 'Vault & On-Prem Settings…', accelerator: 'CmdOrCtrl+,', click: () => sendCmd('open-settings') },
-        { label: 'Open Vault Folder', click: () => ctx.layout && shell.openPath(ctx.layout.vaultDir) },
-      ],
-    },
   ];
 
   if (process.argv.includes('--dev') || !app.isPackaged) {
@@ -263,91 +196,42 @@ function buildApplicationMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-async function initializeServices() {
+function initializeServices() {
   const userDataDir = app.getPath('userData');
   const portableExeDir = process.env.PORTABLE_EXECUTABLE_DIR || null;
-  const envVaultDir = process.env.JOURNAL_VAULT_DIR || null;
+  const envDataDir = process.env.PAPER_DATA_DIR || null;
 
-  ctx.vaultManager = new VaultManager({
+  ctx.storageManager = new StorageManager({
     userDataDir,
-    appRootDir: APP_ROOT,
     portableExeDir,
-    envVaultDir,
+    envDataDir,
   });
 
-  const openVault = async (vaultDir, { copyExistingFrom = null } = {}) => {
-    if (ctx.lanServer && ctx.lanServer.running) {
-      await ctx.lanServer.stop();
-    }
-    if (ctx.db) {
-      ctx.db.close();
-    }
+  const dataDir = ctx.storageManager.resolveDataDir();
+  const layout = ctx.storageManager.ensureLayout(dataDir);
 
-    const layout = ctx.vaultManager.ensureVaultLayout(vaultDir);
+  ctx.layout = layout;
+  ctx.db = new JournalDatabase(layout.dbPath).open();
+  ctx.attachmentService = new AttachmentService(ctx.db, layout.attachmentsDir);
+  ctx.exportService = new ExportService(ctx.db, layout.attachmentsDir);
 
-    if (copyExistingFrom && fs.existsSync(copyExistingFrom.dbPath) && !fs.existsSync(layout.dbPath)) {
-      fs.copyFileSync(copyExistingFrom.dbPath, layout.dbPath);
-      if (fs.existsSync(copyExistingFrom.attachmentsDir)) {
-        for (const f of fs.readdirSync(copyExistingFrom.attachmentsDir)) {
-          fs.copyFileSync(
-            path.join(copyExistingFrom.attachmentsDir, f),
-            path.join(layout.attachmentsDir, f)
-          );
-        }
-      }
-    }
-
-    ctx.layout = layout;
-    ctx.db = new JournalDatabase(layout.dbPath).open();
-    ctx.migrationNotice =
-      !IS_SMOKE_TEST && process.env.JOURNAL_SKIP_LEGACY_MIGRATION !== '1'
-        ? ctx.vaultManager.migrateLegacyJsonIfNeeded(ctx.db)
-        : { migrated: false, reason: 'skipped' };
-    ctx.authService = new AuthService(ctx.db);
-    ctx.attachmentService = new AttachmentService(ctx.db, layout.attachmentsDir);
-    ctx.exportService = new ExportService(ctx.db, layout.attachmentsDir);
-    ctx.lanServer = new LanReaderServer({
-      db: ctx.db,
-      attachmentService: ctx.attachmentService,
-      rendererRootDir: RENDERER_ROOT,
-    });
-
-    // Create a clean rolling backup on startup if DB has entries
-    try {
-      if (ctx.db.getCounts().total > 0) {
-        const existing = ctx.vaultManager.listBackups(layout.backupsDir);
-        const latest = existing[0];
-        const sixHoursMs = 6 * 60 * 60 * 1000;
-        if (!latest || Date.now() - new Date(latest.createdAt).getTime() > sixHoursMs) {
-          ctx.vaultManager.createRollingBackup(ctx.db, layout.backupsDir, 'startup');
-        }
-      }
-    } catch {
-      // Do not fail app boot if backup disk is temporarily read-only
-    }
-
-    // Resume On-Prem LAN Reader Server only if user previously enabled it
-    if (ctx.db.getSetting('lan.enabled') === 'true') {
+  // Defer automatic startup backup so window appears immediately
+  if (!IS_SMOKE_TEST) {
+    startupBackupTimer = setTimeout(() => {
       try {
-        await ctx.lanServer.start({
-          port: Number(ctx.db.getSetting('lan.port', '3456')),
-          bindHost: ctx.db.getSetting('lan.bindHost', '127.0.0.1'),
-        });
+        if (ctx.db && ctx.db.getCounts().total > 0) {
+          const existing = ctx.storageManager.listBackups(layout.backupsDir);
+          const latest = existing[0];
+          const sixHoursMs = 6 * 60 * 60 * 1000;
+          if (!latest || Date.now() - new Date(latest.createdAt).getTime() > sixHoursMs) {
+            ctx.storageManager.createRollingBackup(ctx.db, layout.backupsDir, 'startup');
+          }
+        }
       } catch {
-        ctx.db.setSetting('lan.enabled', 'false');
+        // Do not fail if backup disk is temporarily read-only
       }
-    }
-  };
-
-  const initialVaultDir = ctx.vaultManager.resolveVaultDir();
-  await openVault(initialVaultDir);
-
-  ctx.switchVaultDirectory = async (nextDir) => {
-    const previousLayout = ctx.layout;
-    ctx.vaultManager.setCustomVaultDir(nextDir);
-    await openVault(nextDir, { copyExistingFrom: previousLayout });
-    ctx.authService.unlocked = true;
-  };
+    }, 5000);
+  }
 }
 
 function createMainWindow() {
@@ -359,11 +243,11 @@ function createMainWindow() {
     height: bounds.height,
     x: bounds.x,
     y: bounds.y,
-    minWidth: 880,
-    minHeight: 600,
-    title: 'Anil Mittal Journal',
+    minWidth: 860,
+    minHeight: 580,
+    title: 'Paper',
     icon: getIconPath(),
-    backgroundColor: '#faf8f5',
+    backgroundColor: '#f8f6f2',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
@@ -386,9 +270,8 @@ function createMainWindow() {
     }
   });
 
-  // Prevent navigation away from app://
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-    if (!targetUrl.startsWith('app://journal/')) {
+    if (!targetUrl.startsWith('app://paper/')) {
       event.preventDefault();
     }
   });
@@ -414,7 +297,7 @@ function createMainWindow() {
     });
   }
 
-  mainWindow.loadURL('app://journal/index.html');
+  mainWindow.loadURL('app://paper/index.html');
 }
 
 async function runRendererSmokeTest(win) {
@@ -434,46 +317,27 @@ async function runRendererSmokeTest(win) {
   await new Promise((r) => setTimeout(r, 400));
 
   const check = await win.webContents.executeJavaScript(`(async () => {
-    if (!window.journalAPI) throw new Error('Missing journalAPI preload bridge');
-    const lockEl = document.getElementById('lockScreen');
-    if (!lockEl || lockEl.hidden) throw new Error('Lock screen should be visible on initial locked boot');
-
-    // Setup passphrase through UI or API and render workspace
-    const pwdInput = document.getElementById('lockPasswordInput');
-    const form = document.getElementById('lockForm');
-    if (!pwdInput || !form) throw new Error('Lock form missing');
-    pwdInput.value = 'smoke-passphrase-123';
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-
-    for (let i = 0; i < 30; i += 1) {
-      await new Promise(r => setTimeout(r, 100));
-      const shell = document.getElementById('workspaceShell');
-      if (shell && !shell.hidden) break;
-    }
+    if (!window.paperAPI) throw new Error('Missing paperAPI preload bridge');
     const shell = document.getElementById('workspaceShell');
-    const lockErr = document.getElementById('lockError')?.textContent || '';
-    if (!shell || shell.hidden) throw new Error('Workspace did not unlock cleanly. lockError=' + lockErr);
+    if (!shell || shell.hidden) throw new Error('Workspace did not open directly without lock');
 
-    // Verify fonts loaded & icons hydrated
     const svgs = document.querySelectorAll('svg').length;
     if (svgs < 5) throw new Error('Lucide SVG icons did not hydrate: ' + svgs);
 
-    // Click New Entry and write inside the unified live TipTap studio
     const newBtn = document.getElementById('newEntryBtn');
-    if (!newBtn) throw new Error('New Entry button missing');
+    if (!newBtn) throw new Error('New Note button missing');
     newBtn.click();
 
     await new Promise(r => setTimeout(r, 200));
     const titleEl = document.getElementById('studioTitleInput');
     const pmEl = document.querySelector('.tiptap-surface');
-    if (!titleEl || !pmEl) throw new Error('Unified TipTap studio canvas did not mount');
+    if (!titleEl || !pmEl) throw new Error('TipTap studio canvas did not mount');
 
-    titleEl.value = 'Minimalist Smoke Entry';
+    titleEl.value = 'Paper Smoke Entry';
     titleEl.dispatchEvent(new Event('input', { bubbles: true }));
 
-    // Trigger real input inside TipTap / ProseMirror
     pmEl.focus();
-    document.execCommand('insertText', false, '# Live Heading\\n\\nBody with **bold** text.');
+    document.execCommand('insertText', false, '# Live Heading\\n\\nMinimalist writing test.');
     await new Promise(r => setTimeout(r, 150));
 
     document.getElementById('studioSaveBtn')?.click();
@@ -484,12 +348,12 @@ async function runRendererSmokeTest(win) {
       throw new Error('Entry did not save cleanly: ' + saveText);
     }
 
-    const listed = await window.journalAPI.listEntries({});
+    const listed = await window.paperAPI.listEntries({});
     if (!listed.entries.length || !listed.entries[0].content.includes('Live Heading')) {
       throw new Error('TipTap content did not persist to SQLite: ' + JSON.stringify(listed.entries[0]));
     }
 
-    return { ok: true, svgs, title: document.title, saveText, content: listed.entries[0].content };
+    return { ok: true, svgs, title: document.title, saveText, count: listed.entries.length };
   })()`);
 
   if (errors.length > 0) {
@@ -498,17 +362,53 @@ async function runRendererSmokeTest(win) {
   console.log('SMOKE_TEST_PASSED:', JSON.stringify(check));
 }
 
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(() => {
+    registerProtocols();
+    initializeServices();
+
+    registerIpcHandlers({
+      ipcMain,
+      dialog,
+      shell,
+      app,
+      getWindow: () => mainWindow,
+      ctx,
+    });
+
+    buildApplicationMenu();
+    createMainWindow();
+
+    if (IS_SMOKE_TEST) {
+      runRendererSmokeTest(mainWindow).then(
+        () => app.exit(0),
+        (err) => {
+          console.error('SMOKE_TEST_FAILED:', err);
+          app.exit(1);
+        }
+      );
+    }
+  });
+}
+
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit();
   }
 });
 
-app.on('before-quit', async () => {
-  if (autoLockTimer) clearInterval(autoLockTimer);
-  if (ctx.lanServer) {
-    await ctx.lanServer.stop().catch(() => {});
-  }
+app.on('before-quit', () => {
+  if (startupBackupTimer) clearTimeout(startupBackupTimer);
   if (ctx.db) {
     try {
       ctx.db.close();
