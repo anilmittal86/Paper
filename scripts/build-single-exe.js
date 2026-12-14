@@ -21,7 +21,7 @@ const builderBin = path.join(
   process.platform === 'win32' ? 'electron-builder.cmd' : 'electron-builder'
 );
 
-const res = spawnSync(builderBin, ['--win', 'nsis'], {
+const res = spawnSync(builderBin, ['--win', 'nsis', '--publish', 'never'], {
   cwd: rootDir,
   env,
   stdio: 'inherit',

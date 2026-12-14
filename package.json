@@ -1,7 +1,7 @@
 {
   "name": "paper",
   "productName": "Paper",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "description": "Minimalist Writing App. Your data is local and private.",
   "main": "src/main/index.js",
   "author": "Paper",
