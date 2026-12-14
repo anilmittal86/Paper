@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: vault-asset:; font-src 'self'; connect-src 'none'; object-src 'none';"
     />
-    <title>Anil Mittal Journal</title>
+    <title>Paper</title>
     <link rel="stylesheet" href="./fonts.css" />
     <link id="hljsLightCss" rel="stylesheet" href="./vendor/hljs/github.min.css" />
     <link id="hljsDarkCss" rel="stylesheet" href="./vendor/hljs/github-dark.min.css" disabled />
@@ -18,26 +18,19 @@
   </head>
   <body>
     <div id="appRoot" class="app-root">
-      <!-- Dedicated Lock / Setup Screen -->
-      <section id="lockScreen" class="lock-screen" hidden></section>
-
-      <!-- Main 3-Pane Desktop Workspace -->
       <div id="workspaceShell" class="workspace-shell">
-        <aside id="sidebarPane" class="sidebar" aria-label="Vault Navigation"></aside>
+        <aside id="sidebarPane" class="sidebar" aria-label="Notes Navigation"></aside>
 
-        <section id="listPane" class="list-pane" aria-label="Entries List"></section>
+        <section id="listPane" class="list-pane" aria-label="Notes List"></section>
 
-        <main id="detailPane" class="detail-pane" aria-label="Workspace"></main>
+        <main id="detailPane" class="detail-pane" aria-label="Editor"></main>
       </div>
-
-      <!-- Statusbar -->
-      <footer id="statusBar" class="statusbar"></footer>
     </div>
 
     <!-- Command Palette (Ctrl+K) -->
     <div id="paletteBackdrop" class="modal-backdrop" hidden></div>
 
-    <!-- Settings / Vault / LAN / Export Modal -->
+    <!-- Settings Modal -->
     <div id="modalBackdrop" class="modal-backdrop" hidden></div>
 
     <!-- Non-blocking Dialog (Confirm / Input) -->

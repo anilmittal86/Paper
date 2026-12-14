@@ -2,15 +2,11 @@ import { escapeHtml, hydrateIcons } from '../markdownRenderer.js';
 
 export function openCommandPalette(backdrop, state, handlers) {
   const staticCommands = [
-    { id: 'cmd:new-entry', label: 'New Entry', meta: 'Ctrl+N', run: handlers.onNewEntry },
+    { id: 'cmd:new-entry', label: 'New Note', meta: 'Ctrl+N', run: handlers.onNewEntry },
     { id: 'cmd:toggle-theme', label: 'Toggle Light / Dark Paper', meta: 'Ctrl+Shift+D', run: handlers.onToggleTheme },
     { id: 'cmd:toggle-sidebar', label: 'Toggle Navigation Sidebar', meta: 'Ctrl+\\', run: handlers.onToggleSidebar },
-    { id: 'cmd:backup-now', label: 'Create Local Vault Backup Now', meta: 'Vault', run: handlers.onCreateBackup },
-    { id: 'cmd:open-vault', label: 'Open Local Vault Folder in Explorer', meta: 'Vault', run: () => handlers.onOpenVaultFolder('vault') },
-    { id: 'cmd:settings', label: 'Open Vault, LAN & Export Settings', meta: 'Ctrl+,', run: () => handlers.onOpenSettings('general') },
-    { id: 'cmd:lan', label: 'Configure On-Premise LAN Reader', meta: 'Network', run: () => handlers.onOpenSettings('lan') },
-    { id: 'cmd:export-static', label: 'Export Offline Static HTML Site', meta: 'Export', run: handlers.onExportStaticSite },
-    { id: 'cmd:lock', label: 'Lock Vault Now', meta: 'Ctrl+L', run: handlers.onLockVault },
+    { id: 'cmd:backup-now', label: 'Create Local Backup Snapshot', meta: 'Backup', run: handlers.onCreateBackup },
+    { id: 'cmd:settings', label: 'Open Settings', meta: 'Ctrl+,', run: () => handlers.onOpenSettings('general') },
   ];
 
   let activeIndex = 0;
@@ -21,7 +17,7 @@ export function openCommandPalette(backdrop, state, handlers) {
     <div class="palette-card" role="dialog" aria-modal="true" aria-label="Command Palette">
       <div class="palette-input-wrap">
         <i data-lucide="search" style="width:16px;height:16px;color:var(--ink-muted)"></i>
-        <input id="paletteSearchInput" class="palette-input" type="text" placeholder="Type a command or jump to an entry..." />
+        <input id="paletteSearchInput" class="palette-input" type="text" placeholder="Type a command or jump to a note..." />
         <kbd>Esc</kbd>
       </div>
       <div id="paletteResults" class="palette-results"></div>
@@ -48,7 +44,7 @@ export function openCommandPalette(backdrop, state, handlers) {
       .map((e) => ({
         id: `entry:${e.id}`,
         label: e.title || e.excerpt?.slice(0, 56) || 'Untitled',
-        meta: e.visibility,
+        meta: (e.tags || []).slice(0, 2).map((t) => `#${t}`).join(' ') || 'Note',
         run: () => handlers.onSelectEntry(e.id),
       }));
 
@@ -67,7 +63,7 @@ export function openCommandPalette(backdrop, state, handlers) {
           </button>`
             )
             .join('')
-        : '<div style="padding:18px;text-align:center;color:var(--ink-muted);font-size:0.84rem;">No matching commands or entries.</div>';
+        : '<div style="padding:18px;text-align:center;color:var(--ink-muted);font-size:0.84rem;">No matching commands or notes.</div>';
 
     resultsEl.querySelectorAll('[data-idx]').forEach((btn) => {
       btn.addEventListener('click', () => {

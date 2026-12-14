@@ -220,14 +220,9 @@ class JournalDatabase {
 
   _ensureDefaultSettings() {
     const defaults = {
-      'site.title': 'Anil Mittal',
-      'site.subtitle': 'Essays, quiet thoughts, and half-remembered dreams.',
-      'site.author': 'Anil Mittal',
-      'auth.lockEnabled': 'true',
-      'auth.autoLockMinutes': '0',
-      'lan.enabled': 'false',
-      'lan.bindHost': '127.0.0.1',
-      'lan.port': '3456',
+      'site.title': 'Paper',
+      'site.subtitle': 'Minimalist Writing App. Your data is local and private.',
+      'site.author': '',
     };
     const now = new Date().toISOString();
     const stmt = this.db.prepare(
@@ -255,9 +250,9 @@ class JournalDatabase {
 
   getSiteProfile() {
     return {
-      title: this.getSetting('site.title', 'Anil Mittal'),
-      subtitle: this.getSetting('site.subtitle', 'Essays, quiet thoughts, and half-remembered dreams.'),
-      author: this.getSetting('site.author', 'Anil Mittal'),
+      title: this.getSetting('site.title', 'Paper'),
+      subtitle: this.getSetting('site.subtitle', 'Minimalist Writing App. Your data is local and private.'),
+      author: this.getSetting('site.author', ''),
     };
   }
 
@@ -342,7 +337,6 @@ class JournalDatabase {
       slug: row.slug,
       type: row.type,
       noteKind: row.note_kind,
-      visibility: row.visibility,
       status: row.status,
       pinned: Boolean(row.pinned),
       title: row.title,
@@ -355,7 +349,6 @@ class JournalDatabase {
       snippet: row.snippet || null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
-      publishedAt: row.published_at,
       trashedAt: row.trashed_at,
     }));
   }
@@ -374,7 +367,6 @@ class JournalDatabase {
     const {
       type = null,
       noteKind = null,
-      visibility = null,
       status = 'active',
       pinnedOnly = false,
       tag = null,
@@ -398,10 +390,6 @@ class JournalDatabase {
     if (noteKind) {
       where.push('e.note_kind = ?');
       params.push(noteKind);
-    }
-    if (visibility && visibility !== 'all') {
-      where.push('e.visibility = ?');
-      params.push(visibility);
     }
     if (pinnedOnly) {
       where.push('e.pinned = 1');
@@ -495,12 +483,6 @@ class JournalDatabase {
     const id = input.id || crypto.randomUUID();
     const nowIso = input.createdAt || new Date().toISOString();
     const updatedIso = input.updatedAt || nowIso;
-    const publishedIso =
-      input.publishedAt !== undefined
-        ? input.publishedAt
-        : normalized.visibility === 'public'
-          ? nowIso
-          : null;
 
     const stats = computeStats(normalized.content);
 
@@ -516,14 +498,13 @@ class JournalDatabase {
             id, slug, type, note_kind, visibility, status, pinned,
             title, content, excerpt, word_count, reading_minutes,
             created_at, updated_at, published_at, trashed_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, 'private', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
         )
         .run(
           id,
           slug,
           normalized.type,
           normalized.noteKind,
-          normalized.visibility,
           normalized.status,
           normalized.pinned ? 1 : 0,
           normalized.title,
@@ -533,7 +514,6 @@ class JournalDatabase {
           stats.readingMinutes,
           nowIso,
           updatedIso,
-          publishedIso,
           normalized.status === 'trashed' ? updatedIso : null
         );
 
@@ -594,11 +574,6 @@ class JournalDatabase {
           ? makeUniqueSlug(patch.slug, taken, normalized.noteKind || normalized.type)
           : existing.slug;
 
-      const publishedAt =
-        normalized.visibility === 'public'
-          ? existing.publishedAt || nowIso
-          : existing.publishedAt;
-
       const trashedAt =
         normalized.status === 'trashed'
           ? existing.trashedAt || nowIso
@@ -610,7 +585,7 @@ class JournalDatabase {
              slug = ?,
              type = ?,
              note_kind = ?,
-             visibility = ?,
+             visibility = 'private',
              status = ?,
              pinned = ?,
              title = ?,
@@ -619,7 +594,7 @@ class JournalDatabase {
              word_count = ?,
              reading_minutes = ?,
              updated_at = ?,
-             published_at = ?,
+             published_at = NULL,
              trashed_at = ?
            WHERE id = ?`
         )
@@ -627,7 +602,6 @@ class JournalDatabase {
           slug,
           normalized.type,
           normalized.noteKind,
-          normalized.visibility,
           normalized.status,
           normalized.pinned ? 1 : 0,
           normalized.title,
@@ -636,7 +610,6 @@ class JournalDatabase {
           stats.words,
           stats.readingMinutes,
           nowIso,
-          publishedAt,
           trashedAt,
           existing.id
         );
@@ -724,23 +697,18 @@ class JournalDatabase {
     );
   }
 
-  listTags({ includePrivate = true, status = 'active' } = {}) {
-    const where = ['e.status = ?'];
-    const params = [status];
-    if (!includePrivate) {
-      where.push("e.visibility = 'public'");
-    }
+  listTags({ status = 'active' } = {}) {
     return this.db
       .prepare(
         `SELECT t.name, COUNT(*) AS count
          FROM tags t
          JOIN entry_tags et ON et.tag_id = t.id
          JOIN entries e ON e.id = et.entry_id
-         WHERE ${where.join(' AND ')}
+         WHERE e.status = ?
          GROUP BY t.id, t.name
          ORDER BY count DESC, t.name ASC`
       )
-      .all(...params)
+      .all(status)
       .map((r) => ({ name: r.name, count: Number(r.count) }));
   }
 
@@ -750,16 +718,7 @@ class JournalDatabase {
         `SELECT
            COUNT(*) AS total,
            SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS allActive,
-           SUM(CASE WHEN status = 'active' AND type = 'blog' THEN 1 ELSE 0 END) AS blogs,
-           SUM(CASE WHEN status = 'active' AND type = 'note' THEN 1 ELSE 0 END) AS notes,
-           SUM(CASE WHEN status = 'active' AND type = 'note' AND (note_kind = 'thought' OR note_kind IS NULL) THEN 1 ELSE 0 END) AS thoughts,
-           SUM(CASE WHEN status = 'active' AND type = 'note' AND note_kind = 'idea' THEN 1 ELSE 0 END) AS ideas,
-           SUM(CASE WHEN status = 'active' AND type = 'note' AND note_kind = 'dream' THEN 1 ELSE 0 END) AS dreams,
-           SUM(CASE WHEN status = 'active' AND visibility = 'private' THEN 1 ELSE 0 END) AS privateCount,
-           SUM(CASE WHEN status = 'active' AND visibility = 'public' THEN 1 ELSE 0 END) AS publicCount,
-           SUM(CASE WHEN status = 'active' AND pinned = 1 THEN 1 ELSE 0 END) AS pinnedCount,
-           SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) AS archivedCount,
-           SUM(CASE WHEN status = 'trashed' THEN 1 ELSE 0 END) AS trashedCount
+           SUM(CASE WHEN status = 'active' AND pinned = 1 THEN 1 ELSE 0 END) AS pinnedCount
          FROM entries`
       )
       .get();
@@ -767,16 +726,7 @@ class JournalDatabase {
     return {
       total: Number(row.total || 0),
       allActive: Number(row.allActive || 0),
-      blogs: Number(row.blogs || 0),
-      notes: Number(row.notes || 0),
-      thoughts: Number(row.thoughts || 0),
-      ideas: Number(row.ideas || 0),
-      dreams: Number(row.dreams || 0),
-      privateCount: Number(row.privateCount || 0),
-      publicCount: Number(row.publicCount || 0),
       pinnedCount: Number(row.pinnedCount || 0),
-      archivedCount: Number(row.archivedCount || 0),
-      trashedCount: Number(row.trashedCount || 0),
     };
   }
 
@@ -809,77 +759,6 @@ class JournalDatabase {
       .get(id);
   }
 
-  importLegacyV1Data({ config, posts }) {
-    let imported = 0;
-    this._inTransaction(() => {
-      if (config && typeof config === 'object') {
-        if (config.site && typeof config.site === 'object') {
-          this.setSiteProfile(config.site);
-        }
-        if (config.passwordHash && !this.getSetting('auth.passwordHash')) {
-          this.setSetting('auth.passwordHash', config.passwordHash);
-        }
-      }
-
-      if (Array.isArray(posts)) {
-        for (const raw of posts) {
-          if (!raw || typeof raw !== 'object') continue;
-          const existing = raw.id ? this.getEntry(raw.id) : null;
-          if (existing) continue;
-
-          const stats = computeStats(raw.content || '');
-          const taken = this._takenSlugs();
-          const slug = makeUniqueSlug(
-            raw.slug || raw.title || (raw.content || '').slice(0, 48),
-            taken,
-            raw.noteKind || raw.type || 'entry'
-          );
-          const id = raw.id || crypto.randomUUID();
-          const type = raw.type === 'note' ? 'note' : 'blog';
-          const noteKind =
-            type === 'note'
-              ? ['thought', 'idea', 'dream'].includes(raw.noteKind)
-                ? raw.noteKind
-                : 'thought'
-              : null;
-          const visibility = raw.visibility === 'public' ? 'public' : 'private';
-          const createdAt = raw.createdAt || new Date().toISOString();
-          const updatedAt = raw.updatedAt || createdAt;
-          const tags = Array.isArray(raw.tags) ? raw.tags : [];
-
-          this.db
-            .prepare(
-              `INSERT INTO entries (
-                id, slug, type, note_kind, visibility, status, pinned,
-                title, content, excerpt, word_count, reading_minutes,
-                created_at, updated_at, published_at, trashed_at
-              ) VALUES (?, ?, ?, ?, ?, 'active', 0, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-            )
-            .run(
-              id,
-              slug,
-              type,
-              noteKind,
-              visibility,
-              String(raw.title || ''),
-              String(raw.content || ''),
-              stats.excerpt,
-              stats.words,
-              stats.readingMinutes,
-              createdAt,
-              updatedAt,
-              raw.publishedAt || (visibility === 'public' ? createdAt : null)
-            );
-
-          this._syncTagsForEntry(id, tags);
-          this._syncFtsForEntry(id, String(raw.title || ''), String(raw.content || ''), tags);
-          imported += 1;
-        }
-      }
-    });
-    return imported;
-  }
-
   importBackupBundle(rawInput) {
     const bundle = Array.isArray(rawInput) ? { posts: rawInput } : rawInput;
     if (!bundle || typeof bundle !== 'object' || !Array.isArray(bundle.posts)) {
@@ -902,8 +781,6 @@ class JournalDatabase {
           id: raw.id,
           slug: raw.slug,
           type: raw.type,
-          noteKind: raw.noteKind,
-          visibility: raw.visibility,
           status: raw.status || 'active',
           pinned: raw.pinned,
           title: raw.title,
@@ -911,7 +788,6 @@ class JournalDatabase {
           tags: raw.tags,
           createdAt: raw.createdAt,
           updatedAt: raw.updatedAt,
-          publishedAt: raw.publishedAt,
         });
         added += 1;
       }

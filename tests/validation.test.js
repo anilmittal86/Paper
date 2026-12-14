@@ -40,8 +40,8 @@ test('sanitizeTags deduplicates, normalizes, strips hashes, and caps at 12', () 
   ]);
 });
 
-test('normalizeEntryInput unifies entries with optional titles', () => {
-  const entry = normalizeEntryInput({ type: 'blog', noteKind: 'dream', title: 'Test', content: 'Body' });
+test('normalizeEntryInput unifies entries as local private notes with optional titles', () => {
+  const entry = normalizeEntryInput({ type: 'blog', noteKind: 'dream', visibility: 'public', title: 'Test', content: 'Body' });
   assert.equal(entry.noteKind, null);
   assert.equal(entry.visibility, 'private');
 

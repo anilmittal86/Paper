@@ -59,7 +59,26 @@ async function buildVendorBundle() {
     export { marked, Marked } from 'marked';
     import DOMPurify from 'dompurify';
     import hljs from 'highlight.js/lib/common';
-    import { createIcons, icons } from 'lucide';
+    import {
+      createIcons,
+      Check,
+      Command,
+      Hash,
+      History,
+      Image,
+      Layers,
+      Maximize2,
+      Minimize2,
+      Moon,
+      PanelLeft,
+      Pin,
+      Plus,
+      Search,
+      Settings,
+      Sun,
+      Trash2,
+      X,
+    } from 'lucide';
     export { Editor } from '@tiptap/core';
     export { default as StarterKit } from '@tiptap/starter-kit';
     export { default as Placeholder } from '@tiptap/extension-placeholder';
@@ -68,6 +87,26 @@ async function buildVendorBundle() {
     export { default as TaskItem } from '@tiptap/extension-task-item';
     export { default as Typography } from '@tiptap/extension-typography';
     export { Markdown } from '@tiptap/markdown';
+
+    const icons = {
+      Check,
+      Command,
+      Hash,
+      History,
+      Image,
+      Layers,
+      Maximize2,
+      Minimize2,
+      Moon,
+      PanelLeft,
+      Pin,
+      Plus,
+      Search,
+      Settings,
+      Sun,
+      Trash2,
+      X,
+    };
 
     export { DOMPurify, hljs, createIcons, icons };
   `;

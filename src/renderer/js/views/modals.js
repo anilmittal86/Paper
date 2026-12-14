@@ -102,7 +102,7 @@ function formatBytes(bytes) {
 }
 
 export function openSettingsModal(backdrop, state, initialTab = 'general', handlers) {
-  let activeTab = initialTab || 'general';
+  let activeTab = initialTab === 'export' ? 'export' : 'general';
 
   function close() {
     backdrop.hidden = true;
@@ -110,15 +110,11 @@ export function openSettingsModal(backdrop, state, initialTab = 'general', handl
   }
 
   function render() {
-    const { site, vaultDir, authState, backups = [], lanStatus = {}, lanConfig = {}, trustedSessionAvailable } =
-      state.bootstrap;
+    const { site, backups = [], appVersion } = state.bootstrap;
 
     const tabs = [
-      { id: 'general', label: 'Publication' },
-      { id: 'vault', label: 'Local Vault & Backups' },
-      { id: 'security', label: 'Security' },
-      { id: 'lan', label: 'On-Premise LAN' },
-      { id: 'export', label: 'Export & Import' },
+      { id: 'general', label: 'General' },
+      { id: 'export', label: 'Backup & Export' },
     ];
 
     let bodyHtml = '';
@@ -126,47 +122,37 @@ export function openSettingsModal(backdrop, state, initialTab = 'general', handl
       bodyHtml = `
         <form id="siteProfileForm">
           <div class="field">
-            <label for="cfgTitle">Publication / Journal Title</label>
+            <label for="cfgTitle">Workspace Name</label>
             <input id="cfgTitle" class="input" type="text" maxlength="80" required value="${escapeHtml(site.title)}" />
           </div>
           <div class="field">
-            <label for="cfgSubtitle">Subtitle / Epigraph</label>
+            <label for="cfgSubtitle">Tagline</label>
             <input id="cfgSubtitle" class="input" type="text" maxlength="200" value="${escapeHtml(site.subtitle)}" />
           </div>
-          <div class="field">
-            <label for="cfgAuthor">Author Name</label>
-            <input id="cfgAuthor" class="input" type="text" maxlength="80" value="${escapeHtml(site.author)}" />
-          </div>
           <p id="generalErr" class="form-error" hidden></p>
-          <div style="display:flex;justify-content:flex-end;">
-            <button class="btn btn-primary" type="submit">Save Profile</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <span style="font-family:var(--font-mono);font-size:0.74rem;color:var(--ink-muted);">
+              Paper v${escapeHtml(appVersion || '3.0.0')} · Local &amp; Private
+            </span>
+            <button class="btn btn-primary" type="submit">Save</button>
           </div>
         </form>
       `;
-    } else if (activeTab === 'vault') {
+    } else if (activeTab === 'export') {
       bodyHtml = `
-        <div class="card-box">
-          <h4>Local Vault Directory</h4>
-          <p class="muted-text">All entries, FTS5 search indexes, revisions, and pasted images are stored offline in this folder.</p>
-          <div class="mono-path">${escapeHtml(vaultDir)}</div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button id="btnOpenVaultDir" class="btn btn-sm" type="button">Open Folder</button>
-            <button id="btnChangeVaultDir" class="btn btn-sm" type="button">Change Vault Folder…</button>
-          </div>
-        </div>
-
         <div class="card-box">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
             <div>
-              <h4>Rolling SQLite Backups</h4>
-              <p class="muted-text">Hot compacted SQLite snapshots stored in <code>backups/</code>.</p>
+              <h4>Local Database Snapshots</h4>
+              <p class="muted-text">Automatic local SQLite snapshots keep your notes safe on this machine.</p>
             </div>
-            <button id="btnCreateBackupNow" class="btn btn-primary btn-sm" type="button">Backup Now</button>
+            <button id="btnCreateBackupNow" class="btn btn-primary btn-sm" type="button">Snapshot Now</button>
           </div>
           <div class="backup-list">
             ${
               backups.length > 0
                 ? backups
+                    .slice(0, 6)
                     .map(
                       (b) => `
                   <div class="backup-row">
@@ -175,154 +161,25 @@ export function openSettingsModal(backdrop, state, initialTab = 'general', handl
                   </div>`
                     )
                     .join('')
-                : '<p class="muted-text" style="padding:8px 0;">No backup snapshots yet.</p>'
+                : '<p class="muted-text" style="padding:8px 0;">No snapshots yet.</p>'
             }
-          </div>
-        </div>
-      `;
-    } else if (activeTab === 'security') {
-      bodyHtml = `
-        <div class="card-box">
-          <h4>Vault Lock Policy</h4>
-          <label class="checkbox-row">
-            <input id="secLockEnabled" type="checkbox" ${authState.lockEnabled ? 'checked' : ''} />
-            <span>Require passphrase on app launch</span>
-          </label>
-          <div class="field" style="margin-top:10px;">
-            <label for="secAutoLock">Auto-Lock After Inactivity</label>
-            <select id="secAutoLock" class="input">
-              <option value="0" ${Number(authState.autoLockMinutes) === 0 ? 'selected' : ''}>Never</option>
-              <option value="5" ${Number(authState.autoLockMinutes) === 5 ? 'selected' : ''}>5 minutes</option>
-              <option value="15" ${Number(authState.autoLockMinutes) === 15 ? 'selected' : ''}>15 minutes</option>
-              <option value="30" ${Number(authState.autoLockMinutes) === 30 ? 'selected' : ''}>30 minutes</option>
-              <option value="60" ${Number(authState.autoLockMinutes) === 60 ? 'selected' : ''}>60 minutes</option>
-            </select>
-          </div>
-          ${
-            trustedSessionAvailable
-              ? `<label class="checkbox-row">
-                   <input id="secClearTrusted" type="checkbox" />
-                   <span>Clear saved Windows DPAPI 1-click unlock</span>
-                 </label>`
-              : ''
-          }
-          <div style="display:flex;justify-content:flex-end;">
-            <button id="btnSaveSecurity" class="btn btn-primary btn-sm" type="button">Apply Policy</button>
-          </div>
-        </div>
-
-        <div class="card-box">
-          <h4>Change Author Passphrase</h4>
-          <form id="changePassForm">
-            <div class="field">
-              <label for="curPass">Current Passphrase</label>
-              <input id="curPass" class="input" type="password" required />
-            </div>
-            <div class="field">
-              <label for="nextPass">New Passphrase (min 6 chars)</label>
-              <input id="nextPass" class="input" type="password" minlength="6" required />
-            </div>
-            <p id="securityErr" class="form-error" hidden></p>
-            <div style="display:flex;justify-content:flex-end;">
-              <button class="btn btn-sm" type="submit">Update Passphrase</button>
-            </div>
-          </form>
-        </div>
-      `;
-    } else if (activeTab === 'lan') {
-      const running = Boolean(lanStatus.running);
-      const bindHost = lanStatus.running ? lanStatus.bindHost : lanConfig.bindHost || '127.0.0.1';
-      const port = lanStatus.running ? lanStatus.port : lanConfig.port || 3456;
-
-      bodyHtml = `
-        <div class="card-box">
-          <h4>On-Premise Read-Only LAN Reader</h4>
-          <p class="muted-text">
-            Optional offline HTTP reader for your local home Wi-Fi or office intranet. Only entries marked <strong>Public</strong> are ever visible; private thoughts, dreams, and editing remain strictly locked inside this desktop app.
-          </p>
-
-          <div class="field" style="margin-top:12px;">
-            <label for="lanHostSelect">Network Scope</label>
-            <select id="lanHostSelect" class="input">
-              <option value="127.0.0.1" ${bindHost === '127.0.0.1' ? 'selected' : ''}>This Computer Only (127.0.0.1)</option>
-              <option value="0.0.0.0" ${bindHost === '0.0.0.0' ? 'selected' : ''}>Local Network / On-Prem LAN (0.0.0.0)</option>
-            </select>
-          </div>
-
-          <div class="field">
-            <label for="lanPortInput">Port</label>
-            <input id="lanPortInput" class="input" type="number" min="1024" max="65535" value="${escapeHtml(
-              String(port)
-            )}" />
-          </div>
-
-          <p id="lanErr" class="form-error" hidden></p>
-
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;">
-            <span style="font-family:var(--font-mono);font-size:0.78rem;color:${
-              running ? 'var(--public-ink)' : 'var(--ink-muted)'
-            }">
-              Status: ${running ? `LIVE on port ${lanStatus.port}` : 'Stopped (Zero open ports)'}
-            </span>
-            <div style="display:flex;gap:8px;">
-              ${
-                running
-                  ? `<button id="btnLanStop" class="btn btn-danger btn-sm" type="button">Stop Server</button>
-                     <button id="btnLanStart" class="btn btn-primary btn-sm" type="button">Restart / Apply</button>`
-                  : `<button id="btnLanStart" class="btn btn-primary btn-sm" type="button">Start LAN Reader</button>`
-              }
-            </div>
-          </div>
-
-          ${
-            running && lanStatus.urls?.length
-              ? `<div style="margin-top:12px;">
-                   <div style="font-size:0.78rem;font-weight:600;margin-bottom:4px;">Available Local URLs:</div>
-                   ${lanStatus.urls
-                     .map(
-                       (u) =>
-                         `<div class="mono-path" style="display:flex;justify-content:space-between;align-items:center;margin:4px 0;">
-                            <span>${escapeHtml(u)}</span>
-                            <button class="btn btn-sm" type="button" data-open-lan-url="${escapeHtml(u)}">Open</button>
-                          </div>`
-                     )
-                     .join('')}
-                 </div>`
-              : ''
-          }
-        </div>
-      `;
-    } else if (activeTab === 'export') {
-      bodyHtml = `
-        <div class="card-box">
-          <h4>Export Full JSON Archive</h4>
-          <p class="muted-text">Portable JSON snapshot of all entries (public + private) and site metadata.</p>
-          <div style="margin-top:10px;">
-            <button id="btnExportJson" class="btn btn-sm" type="button">Export JSON Backup…</button>
           </div>
         </div>
 
         <div class="card-box">
           <h4>Export Plain Markdown Folder</h4>
-          <p class="muted-text">Writes clean <code>.md</code> files with YAML frontmatter plus copied image attachments — zero vendor lock-in.</p>
+          <p class="muted-text">Writes clean <code>.md</code> files and copied image attachments — zero vendor lock-in.</p>
           <div style="margin-top:10px;">
             <button id="btnExportMd" class="btn btn-sm" type="button">Export Markdown Folder…</button>
           </div>
         </div>
 
         <div class="card-box">
-          <h4>Export Offline Static HTML Site</h4>
-          <p class="muted-text">Builds a zero-internet HTML/CSS website containing strictly your <strong>Public</strong> entries, ready for any on-prem intranet or USB drive.</p>
-          <div style="margin-top:10px;">
-            <button id="btnExportStatic" class="btn btn-primary btn-sm" type="button">Build Static HTML Site…</button>
-          </div>
-        </div>
-
-        <div class="card-box">
-          <h4>Import JSON Archive</h4>
-          <p class="muted-text">Merge entries from a previous JSON backup without overwriting existing IDs.</p>
-          <div style="margin-top:10px;">
-            <button id="btnImportJson" class="btn btn-sm" type="button">Import JSON File…</button>
+          <h4>Export / Import JSON Backup</h4>
+          <p class="muted-text">Save or restore a complete portable JSON archive of your notes.</p>
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="btnExportJson" class="btn btn-sm" type="button">Export JSON…</button>
+            <button id="btnImportJson" class="btn btn-sm" type="button">Import JSON…</button>
           </div>
         </div>
       `;
@@ -330,9 +187,9 @@ export function openSettingsModal(backdrop, state, initialTab = 'general', handl
 
     backdrop.hidden = false;
     backdrop.innerHTML = `
-      <div class="modal-card modal-lg" role="dialog" aria-modal="true" aria-label="Vault Control Center">
+      <div class="modal-card modal-lg" role="dialog" aria-modal="true" aria-label="Settings">
         <div class="modal-header">
-          <h2 class="modal-title">Vault & On-Prem Control Center</h2>
+          <h2 class="modal-title">Settings</h2>
           <button id="settingsCloseBtn" class="btn btn-ghost btn-icon" type="button">
             <i data-lucide="x" style="width:16px;height:16px"></i>
           </button>
@@ -365,7 +222,6 @@ export function openSettingsModal(backdrop, state, initialTab = 'general', handl
       });
     });
 
-    // Tab-specific listeners
     backdrop.querySelector('#siteProfileForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const errEl = backdrop.querySelector('#generalErr');
@@ -374,7 +230,6 @@ export function openSettingsModal(backdrop, state, initialTab = 'general', handl
         await handlers.onSaveProfile({
           title: backdrop.querySelector('#cfgTitle').value,
           subtitle: backdrop.querySelector('#cfgSubtitle').value,
-          author: backdrop.querySelector('#cfgAuthor').value,
         });
       } catch (err) {
         errEl.textContent = err.message;
@@ -382,69 +237,13 @@ export function openSettingsModal(backdrop, state, initialTab = 'general', handl
       }
     });
 
-    backdrop.querySelector('#btnOpenVaultDir')?.addEventListener('click', () => handlers.onOpenVaultFolder('vault'));
-    backdrop.querySelector('#btnChangeVaultDir')?.addEventListener('click', async () => {
-      const changed = await handlers.onChangeVaultLocation();
-      if (changed) render();
-    });
     backdrop.querySelector('#btnCreateBackupNow')?.addEventListener('click', async () => {
       await handlers.onCreateBackup();
       render();
     });
 
-    backdrop.querySelector('#btnSaveSecurity')?.addEventListener('click', async () => {
-      await handlers.onUpdateSecurity({
-        lockEnabled: backdrop.querySelector('#secLockEnabled').checked,
-        autoLockMinutes: Number(backdrop.querySelector('#secAutoLock').value),
-        clearTrusted: Boolean(backdrop.querySelector('#secClearTrusted')?.checked),
-      });
-      render();
-    });
-
-    backdrop.querySelector('#changePassForm')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const errEl = backdrop.querySelector('#securityErr');
-      errEl.hidden = true;
-      try {
-        await handlers.onChangePassword({
-          currentPassword: backdrop.querySelector('#curPass').value,
-          newPassword: backdrop.querySelector('#nextPass').value,
-        });
-        backdrop.querySelector('#curPass').value = '';
-        backdrop.querySelector('#nextPass').value = '';
-      } catch (err) {
-        errEl.textContent = err.message;
-        errEl.hidden = false;
-      }
-    });
-
-    backdrop.querySelector('#btnLanStart')?.addEventListener('click', async () => {
-      const errEl = backdrop.querySelector('#lanErr');
-      errEl.hidden = true;
-      try {
-        await handlers.onLanStart({
-          bindHost: backdrop.querySelector('#lanHostSelect').value,
-          port: Number(backdrop.querySelector('#lanPortInput').value),
-        });
-        render();
-      } catch (err) {
-        errEl.textContent = err.message;
-        errEl.hidden = false;
-      }
-    });
-
-    backdrop.querySelector('#btnLanStop')?.addEventListener('click', async () => {
-      await handlers.onLanStop();
-      render();
-    });
-
-    backdrop.querySelectorAll('[data-open-lan-url]').forEach((btn) => {
-      btn.addEventListener('click', () => handlers.onOpenExternal(btn.dataset.openLanUrl));
-    });
-
     backdrop.querySelector('#btnExportJson')?.addEventListener('click', handlers.onExportJson);
     backdrop.querySelector('#btnExportMd')?.addEventListener('click', handlers.onExportMarkdown);
-    backdrop.querySelector('#btnExportStatic')?.addEventListener('click', handlers.onExportStaticSite);
     backdrop.querySelector('#btnImportJson')?.addEventListener('click', async () => {
       await handlers.onImportJson();
       render();

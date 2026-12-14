@@ -1,39 +1,40 @@
-# Anil Mittal Journal — Minimalist Offline Desktop Studio
+# Paper
 
-A self-contained, air-gapped Windows desktop journal & personal publishing studio built on **Electron**, **TipTap Live Markdown**, and **local SQLite (WAL + FTS5)** with zero external network dependencies.
+**Minimalist Writing App. Your data is local and private.**
 
-## Design Philosophy
+A self-contained, offline-first Windows desktop writing and note-taking application built on **Electron**, **TipTap Live Markdown**, and **local SQLite (WAL + FTS5)** with zero external network dependencies.
 
-- **One Unified Entry Stream**: No artificial distinction between blogs, essays, thoughts, or dreams — just write. Titles and `#tags` are optional, and every entry has a one-click **Private / Public** toggle.
-- **Single Live Writing Canvas**: No split-pane preview or jarring edit/read mode switching. Open any entry and write directly in formatted Editorial Paper with live Markdown shortcuts (`# `, `> `, `- `, `- [ ] `, `**bold**`, `` `code` ``), inline images, and automatic local saving.
-- **Calm Navigation**: Just **All Entries**, **Pinned**, **Private**, **Public**, and **#Tags**, backed by instant FTS5 full-text search, automatic 30-version revision history, and rolling hot SQLite backups.
+## Features
 
-## Architecture & Offline Security
+- **Minimalist Single-Canvas Editor**: Write directly in formatted Editorial Paper with live Markdown shortcuts (`# `, `> `, `- `, `- [ ] `, `**bold**`, `` `code` ``) and inline local images.
+- **100% Local & Private**: Zero cloud sync, zero external CDN requests (`connect-src 'none'`), and zero open network ports. Notes are stored locally in SQLite with full-text search (FTS5), automatic revision history, and rolling snapshots.
+- **Single-File Distribution**: Builds into a single Windows installer `dist/Paper-Setup.exe` (one-click install for instant sub-second launches).
+- **Portable Exports**: Export your notes anytime as plain `.md` files (with attachments) or JSON backups.
 
-- **Hardened Desktop Shell (`Electron`)**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, custom `app://` & `vault-asset://` protocols, and strict CSP (`connect-src 'none'`) ensuring zero outbound network calls.
-- **100% Locally Bundled Assets**: Variable WOFF2 fonts (`Newsreader`, `Inter`, `JetBrains Mono`), TipTap + `@tiptap/markdown`, `DOMPurify`, `highlight.js`, and `Lucide` icons are compiled into `src/renderer/vendor/`.
-- **Local Vault & Auto-Migration**: Data lives locally in `%APPDATA%\anil-mittal-journal\vault\journal.db` (or a custom/portable `vault/` folder). On first launch, existing `./data/posts.json` and `./data/config.json` files are automatically imported non-destructively.
-- **Optional Read-Only LAN Reader & Zero Lock-In Exports**: Disabled by default (`0` open ports). Can serve `Public` entries on your local Wi-Fi / intranet, or export to JSON, plain `.md` files, or an offline Static HTML Site.
-
-## Commands
+## Development & Packaging
 
 ```bash
 npm install          # Install dependencies
-npm start            # Sync offline vendor bundle & launch desktop app
-npm test             # Run unit and integration test suite
-npm run server       # Optional headless read-only On-Premise LAN server
-npm run dist         # Build NSIS installer & Portable .exe into dist/
+npm start            # Sync offline assets & launch Paper
+npm test             # Run unit and integration tests
+npm run dist         # Build single dist/Paper-Setup.exe installer
 ```
+
+### Windows Code Signing
+
+[package.json](package.json) is preconfigured (`win.signAndEditExecutable: true`) for Authenticode signing once you supply a certificate:
+
+- **PFX Certificate**: Set `CSC_LINK` (path or base64 to `.pfx`) and `CSC_KEY_PASSWORD` before running `npm run dist`.
+- **Azure Trusted Signing**: Configure `win.azureSignOptions` in `package.json` with your endpoint, account, and certificate profile.
 
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+N` | New Entry |
+| `Ctrl+N` | New Note |
 | `Ctrl+K` | Command Palette |
-| `Ctrl+F` | Full-Text Search |
-| `Ctrl+S` | Save Snapshot to Revision History |
+| `Ctrl+F` | Search Notes |
+| `Ctrl+S` | Save Snapshot |
 | `Ctrl+\` | Toggle Navigation Sidebar |
 | `Ctrl+Shift+D` | Toggle Light / Dark Paper |
-| `Ctrl+,` | Open Vault & On-Prem Settings |
-| `Ctrl+L` | Lock Vault |
+| `Ctrl+,` | Settings |

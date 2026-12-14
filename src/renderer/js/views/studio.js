@@ -64,27 +64,27 @@ export function renderWelcomePane(container, state, handlers) {
     <div class="detail-scroll">
       <div class="welcome-panel">
         <img src="./assets/logo.svg" alt="" width="52" height="52" style="border-radius:12px;" />
-        <h2>Quiet Local Writing Space</h2>
+        <h2>Paper</h2>
         <p>
-          Everything lives offline on your machine. Select an entry on the left to read or edit directly inline, or start a blank page.
+          Minimalist Writing App. Your data is local and private.
         </p>
 
         <button id="welcomeNewBtn" class="btn btn-primary" type="button">
           <i data-lucide="plus" style="width:15px;height:15px"></i>
-          New Entry
+          New Note
         </button>
 
         <div class="shortcut-grid">
-          <div class="shortcut-row"><span>New Entry</span><kbd>Ctrl+N</kbd></div>
+          <div class="shortcut-row"><span>New Note</span><kbd>Ctrl+N</kbd></div>
           <div class="shortcut-row"><span>Command Palette</span><kbd>Ctrl+K</kbd></div>
           <div class="shortcut-row"><span>Search Notes</span><kbd>Ctrl+F</kbd></div>
-          <div class="shortcut-row"><span>Save Revision</span><kbd>Ctrl+S</kbd></div>
+          <div class="shortcut-row"><span>Save Snapshot</span><kbd>Ctrl+S</kbd></div>
           <div class="shortcut-row"><span>Toggle Sidebar</span><kbd>Ctrl+\\</kbd></div>
-          <div class="shortcut-row"><span>Lock Vault</span><kbd>Ctrl+L</kbd></div>
+          <div class="shortcut-row"><span>Light / Dark Paper</span><kbd>Ctrl+Shift+D</kbd></div>
         </div>
 
         <p style="margin-top:24px;font-family:var(--font-mono);font-size:0.75rem;color:var(--ink-muted);">
-          ${counts.allActive || 0} Entries · ${counts.publicCount || 0} Public · ${counts.privateCount || 0} Private
+          ${counts.allActive || 0} ${counts.allActive === 1 ? 'Note' : 'Notes'} · Local &amp; Private
         </p>
       </div>
     </div>
@@ -99,7 +99,6 @@ export function renderWelcomePane(container, state, handlers) {
 export function renderStudioPane(container, state, doc, handlers) {
   destroyStudioEditor();
 
-  const isPublic = doc.visibility === 'public';
   const isPersisted = Boolean(doc.id);
 
   const revisionsHtml = state.revisionsOpen
@@ -144,16 +143,6 @@ export function renderStudioPane(container, state, doc, handlers) {
         <button id="studioFocusBtn" class="btn btn-ghost btn-sm ${state.focusMode ? 'is-active' : ''}" type="button" title="Focus Mode">
           <i data-lucide="${state.focusMode ? 'minimize-2' : 'maximize-2'}" style="width:14px;height:14px"></i>
           ${state.focusMode ? 'Exit Focus' : 'Focus'}
-        </button>
-
-        <button
-          id="studioVisBtn"
-          class="visibility-pill ${isPublic ? 'is-public' : 'is-private'}"
-          type="button"
-          title="Click to switch between Private and Public"
-        >
-          <span class="vis-dot"></span>
-          <span>${isPublic ? 'Public' : 'Private'}</span>
         </button>
 
         <button id="studioPinBtn" class="btn btn-ghost btn-sm ${doc.pinned ? 'is-active' : ''}" type="button" title="Pin entry">
@@ -368,7 +357,6 @@ export function renderStudioPane(container, state, doc, handlers) {
 
   // Wire top controls
   container.querySelector('#studioFocusBtn').addEventListener('click', handlers.onToggleFocus);
-  container.querySelector('#studioVisBtn').addEventListener('click', handlers.onToggleVisibility);
   container.querySelector('#studioPinBtn').addEventListener('click', handlers.onTogglePin);
   container.querySelector('#studioSaveBtn').addEventListener('click', () => handlers.onSaveNow());
   container.querySelector('#studioHistoryBtn')?.addEventListener('click', handlers.onToggleRevisions);

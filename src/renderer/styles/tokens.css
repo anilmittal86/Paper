@@ -17,20 +17,9 @@
   --accent-hover: #7f3d22;
   --accent-soft: rgba(154, 77, 46, 0.1);
 
-  --public-ink: #1e5f3d;
-  --public-bg: #e5f3eb;
-  --public-border: #bddcc9;
-
-  --private-ink: #635c54;
-  --private-bg: #ece7de;
-  --private-border: #d8d0c3;
-
-  --thought-ink: #2c5570;
-  --thought-bg: #e6f0f6;
-  --idea-ink: #8c5915;
-  --idea-bg: #f9eed9;
-  --dream-ink: #5a447d;
-  --dream-bg: #eee8f8;
+  --notice-ink: #1e5f3d;
+  --notice-bg: #e5f3eb;
+  --notice-border: #bddcc9;
 
   --danger: #b43232;
   --danger-bg: rgba(180, 50, 50, 0.08);
@@ -67,20 +56,9 @@
   --accent-hover: #e39d7f;
   --accent-soft: rgba(212, 137, 106, 0.15);
 
-  --public-ink: #7bc79b;
-  --public-bg: rgba(66, 145, 98, 0.17);
-  --public-border: rgba(123, 199, 155, 0.28);
-
-  --private-ink: #aba399;
-  --private-bg: #25231f;
-  --private-border: #3a3630;
-
-  --thought-ink: #8ec0dc;
-  --thought-bg: rgba(74, 135, 172, 0.18);
-  --idea-ink: #e4b976;
-  --idea-bg: rgba(199, 145, 62, 0.18);
-  --dream-ink: #c1aee7;
-  --dream-bg: rgba(139, 110, 196, 0.18);
+  --notice-ink: #7bc79b;
+  --notice-bg: rgba(66, 145, 98, 0.17);
+  --notice-border: rgba(123, 199, 155, 0.28);
 
   --danger: #e47474;
   --danger-bg: rgba(228, 116, 116, 0.12);
